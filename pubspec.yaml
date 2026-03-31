@@ -11,6 +11,7 @@ workspace:
   - packages/relic_io
   - packages/relic_native
   - packages/relic_annotations
+  - packages/relic_errors
   # Internal support packages (not published)
   - packages/relic_dst
   - packages/benchmark
