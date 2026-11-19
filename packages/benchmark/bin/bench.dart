@@ -8,6 +8,7 @@
 //   dart run bench_press run -t aot benchmark/
 import 'dart:io';
 
+import 'package:benchmark/src/commands/kernel.dart';
 import 'package:benchmark/src/commands/kernel_report.dart';
 import 'package:benchmark/src/commands/notes.dart';
 import 'package:benchmark/src/commands/report.dart';
@@ -36,6 +37,7 @@ Future<void> main(List<String> args) async {
         'Relic benchmark tools',
         setLogLevel: _setLogLevel,
       )..addCommands([
+        KernelCommand(),
         KernelReportCommand(),
         MergeCommand(),
         notesCommand(_logger),
