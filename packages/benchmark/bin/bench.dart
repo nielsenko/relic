@@ -9,6 +9,7 @@
 import 'dart:io';
 
 import 'package:benchmark/src/commands/notes.dart';
+import 'package:benchmark/src/commands/report.dart';
 import 'package:cli_tools/cli_tools.dart';
 import 'package:config/config.dart';
 
@@ -31,7 +32,7 @@ Future<void> main(List<String> args) async {
     'bench',
     'Relic benchmark tools',
     setLogLevel: _setLogLevel,
-  )..addCommand(notesCommand(_logger));
+  )..addCommands([MergeCommand(), notesCommand(_logger), ReportCommand()]);
   try {
     await runner.run(args);
   } on UsageException {
