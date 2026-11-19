@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:benchmark/src/commands/kernel_report.dart';
 import 'package:benchmark/src/commands/notes.dart';
 import 'package:benchmark/src/commands/report.dart';
+import 'package:benchmark/src/commands/sweep.dart';
 import 'package:cli_tools/cli_tools.dart';
 import 'package:config/config.dart';
 
@@ -40,6 +41,7 @@ Future<void> main(List<String> args) async {
         notesCommand(_logger),
         PerfSymbolsCommand(),
         ReportCommand(),
+        SweepCommand(),
         ThreadsCommand(),
       ]);
   try {
