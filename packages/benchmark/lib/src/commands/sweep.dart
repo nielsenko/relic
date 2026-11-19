@@ -115,6 +115,19 @@ enum SweepOption<V> implements OptionDefinition<V> {
       defaultsTo: '',
     ),
   ),
+  variants(
+    StringOption(
+      argName: 'variants',
+      envName: 'VARIANTS',
+      helpText:
+          'Runs every Dart target once per variant of this repository, on '
+          'the dart of PATH, from <label>=<patch file> pairs separated by '
+          'spaces, where an empty patch is the repository as it is. Each '
+          'variant gets a copy of the repository beside this one and its '
+          'results in <out>/variant-<label>. Not together with --dart-sdks',
+      defaultsTo: '',
+    ),
+  ),
   requirePmu(
     IntOption(
       argName: 'require-pmu',
@@ -207,6 +220,9 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
         vethQueues: context.config.optionalValue(SweepOption.vethQueues),
         dartSdks: SweepSettings.parseSdks(
           context.config.value(SweepOption.dartSdks),
+        ),
+        variants: SweepSettings.parseSdks(
+          context.config.value(SweepOption.variants),
         ),
         ohaThreads: ohaThreads,
         requirePmu: context.config.value(SweepOption.requirePmu) == 1,
