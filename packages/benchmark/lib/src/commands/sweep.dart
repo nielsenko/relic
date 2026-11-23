@@ -84,11 +84,11 @@ enum SweepOption<V> implements OptionDefinition<V> {
       defaultsTo: '',
     ),
   ),
-  ohaThreads(
+  loadThreads(
     IntOption(
-      argName: 'oha-threads',
-      envName: 'OHA_THREADS',
-      helpText: 'Worker threads of oha and of the WebSocket load client',
+      argName: 'load-threads',
+      envName: 'LOAD_THREADS',
+      helpText: 'Threads of zrk and of the WebSocket load client',
       defaultsTo: 4,
       min: 1,
     ),
@@ -253,12 +253,12 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
   @override
   Future<void> run(CommandContext<SweepOption<dynamic>, void> context) async {
     final package = packageRoot().path;
-    final ohaThreads = context.config.value(SweepOption.ohaThreads);
+    final loadThreads = context.config.value(SweepOption.loadThreads);
     String load(SweepOption<String> option, String workloads) =>
         context.config.optionalValue(option) ??
         '--workloads=$workloads --connections=64 --seconds=5 '
             '--loads=0.5,0.75,0.9,0.95,1.0 --saturation-runs=5 '
-            '--oha-threads=$ohaThreads';
+            '--load-threads=$loadThreads';
     final pgCtl = context.config.value(SweepOption.pgCtl);
     final sweep = Sweep(
       SweepSettings(
@@ -289,7 +289,7 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
         variants: SweepSettings.parseSdks(
           context.config.value(SweepOption.variants),
         ),
-        ohaThreads: ohaThreads,
+        loadThreads: loadThreads,
         requirePmu: context.config.value(SweepOption.requirePmu) == 1,
         wsConnections: context.config.value(SweepOption.wsConnections),
         wsSeconds: context.config.value(SweepOption.wsSeconds),
