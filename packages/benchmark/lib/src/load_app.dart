@@ -76,10 +76,7 @@ Handler loadHandler() {
 Response _headers(Request req) {
   final agent = req.headers.userAgent ?? '';
   final languages = req.headers.acceptLanguage?.values.length ?? 0;
-  final session = req.headers.cookie?.cookies
-      .where((c) => c.name == 'session')
-      .firstOrNull
-      ?.value;
+  final session = req.headers.cookie?.valueOf('session');
   return Response.ok(
     body: Body.fromString('${agent.length} $languages ${session?.length ?? 0}'),
   );
@@ -95,10 +92,7 @@ Response _browser(
   Body Function(String? host, String? session) body,
 ) {
   final host = req.headers.host?.host;
-  final session = req.headers.cookie?.cookies
-      .where((c) => c.name == 'session')
-      .firstOrNull
-      ?.value;
+  final session = req.headers.cookie?.valueOf('session');
   final matched =
       req.headers.ifNoneMatch?.etags.any((e) => e.value == _etag.value) ??
       false;
