@@ -224,6 +224,12 @@ pub const Conn = struct {
     shut: ev.NetShutdown = undefined,
     close_op: ev.NetClose = undefined,
     recv_busy: bool = false,
+    /// The receive about to be posted waits on a peer that sends nothing
+    /// until it has the response. See postRecvQuiet and recvFlags.
+    recv_poll_first: bool = false,
+    /// The last read from the socket came back short, so it left nothing
+    /// queued. See recvFlags.
+    recv_drained: bool = false,
     send_busy: bool = false,
     poll_busy: bool = false,
     shut_busy: bool = false,
@@ -531,21 +537,39 @@ pub const Conn = struct {
         c.postRecvInto(buffers.read[c.rend..]);
     }
 
+    /// postRecv while the peer waits for the response to the request in
+    /// hand, so it has sent nothing yet unless it pipelines. The receive
+    /// then waits for readiness before it tries the socket, see recvFlags.
+    fn postRecvQuiet(c: *Conn) void {
+        c.recv_poll_first = true;
+        defer c.recv_poll_first = false;
+        c.postRecv();
+    }
+
     fn postRecvInto(c: *Conn, into: []u8) void {
         std.debug.assert(!c.recv_busy);
         if (c.tls) |s| {
             if (s.phase != .done) return c.tlsRecv(s, into);
         }
-        c.recv = .init(c.stream.socket.handle, .fromSlice(into, &c.recv_iov), .{});
+        c.recv = .init(c.stream.socket.handle, .fromSlice(into, &c.recv_iov), c.recvFlags());
         c.recv.c.userdata = c;
         c.recv.c.callback = onRecv;
         c.recv_busy = true;
         c.reactor.loop.add(&c.recv.c);
     }
 
+    /// The flags of the receive about to be posted. poll_first skips a
+    /// receive bound to fail, and epoll and kqueue allow it only after a
+    /// read that left the socket empty (RecvFlags.poll_first).
+    fn recvFlags(c: *const Conn) zio.os.net.RecvFlags {
+        return .{ .poll_first = c.recv_poll_first and c.recv_drained };
+    }
+
     fn onRecv(_: *ev.Loop, completion: *ev.Completion) void {
         const c: *Conn = @ptrCast(@alignCast(completion.userdata.?));
-        c.recvDone(c.recv.getResult());
+        const result = c.recv.getResult();
+        c.recv_drained = if (result) |n| n < c.recv_iov[0].len else |_| false;
+        c.recvDone(result);
         c.settle();
     }
 
@@ -580,7 +604,7 @@ pub const Conn = struct {
         const room = s.inputRoom(tls_mod.Buffers.of(c.buffers.?));
         // A receive into no room reads as the end of the stream.
         std.debug.assert(room.len > 0);
-        c.recv = .init(c.stream.socket.handle, .fromSlice(room, &c.recv_iov), .{});
+        c.recv = .init(c.stream.socket.handle, .fromSlice(room, &c.recv_iov), c.recvFlags());
         c.recv.c.userdata = c;
         c.recv.c.callback = onTlsRecv;
         c.reactor.loop.add(&c.recv.c);
@@ -588,7 +612,9 @@ pub const Conn = struct {
 
     fn onTlsRecv(_: *ev.Loop, completion: *ev.Completion) void {
         const c: *Conn = @ptrCast(@alignCast(completion.userdata.?));
-        c.tlsReceived(c.recv.getResult());
+        const result = c.recv.getResult();
+        c.recv_drained = if (result) |n| n < c.recv_iov[0].len else |_| false;
+        c.tlsReceived(result);
         c.settle();
     }
 
@@ -1185,7 +1211,7 @@ pub const Conn = struct {
         c.flush(now);
         if (c.recv_wanted and !c.pinned) {
             c.recv_wanted = false;
-            if (!c.pumping and !c.recv_busy) c.postRecv();
+            if (!c.pumping and !c.recv_busy) c.postRecvQuiet();
         }
         if (c.pumping and !c.recv_busy) c.pumpBody(now);
         if (c.watch and !c.watched) c.startWatch();
@@ -2109,6 +2135,8 @@ pub const Conn = struct {
             .next_request => {
                 if (c.reactor.stop) return c.close();
                 c.rpos = c.next_pos;
+                c.recv_poll_first = true;
+                defer c.recv_poll_first = false;
                 c.waitForRequest(now);
             },
         }
