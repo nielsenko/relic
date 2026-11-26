@@ -5,7 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // zio with Executor.tick, Loop.adoptThread, io_uring_single_issuer,
-        // ip6_only on a listener, until they are upstream.
+        // ip6_only on a listener and RecvFlags.poll_first, until they are
+        // upstream.
         .zio = .{
             .url = "git+https://github.com/nielsenko/zio#6611d45e87346f6e3a4ef700b956dba9c6a7910c",
             .hash = "zio-0.20.1-xHbVVAJuMgCzc37PyBVKjCuxFqM15JHI4N-PfP3ouDBX",
