@@ -40,9 +40,20 @@ pub fn build(b: *std.Build) void {
         // zio allows only with more than one executor per group.
         .scheduling = if (target.result.os.tag == .windows) "pinned" else "single_executor",
     });
-    // Only the fiber core speaks TLS through ztls, which builds AWS-LC.
-    const ztls = if (core == .fiber)
-        (b.lazyDependency("ztls", .{ .target = target, .optimize = optimize }) orelse return)
+    // Both cores speak TLS through ztls, which builds AWS-LC: the fiber
+    // core through ztls's protocol in Zig, and the state machine core
+    // through its session on AWS-LC's libssl. The state machine core's
+    // tests reach it with tls.zig's client.
+    const ztls = b.dependency("ztls", .{
+        .target = target,
+        .optimize = optimize,
+        .impl = switch (core) {
+            .fiber => "native",
+            .state_machine => "libssl",
+        },
+    });
+    const tls = if (core == .state_machine)
+        (b.lazyDependency("tls", .{ .target = target, .optimize = optimize }) orelse return)
     else
         null;
 
@@ -80,7 +91,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     module.addImport("zio", zio.module("zio"));
-    if (ztls) |dep| module.addImport("ztls", dep.module("ztls"));
+    module.addImport("ztls", ztls.module("ztls"));
     module.addImport("dart_dl", dart_dl_module);
     module.addIncludePath(b.path("src/dart-dl"));
     module.addCSourceFile(.{ .file = b.path("src/dart-dl/dart_api_dl.c"), .flags = &.{} });
@@ -111,7 +122,8 @@ pub fn build(b: *std.Build) void {
         .sanitize_thread = sanitize_thread,
     });
     test_module.addImport("zio", zio.module("zio"));
-    if (ztls) |dep| test_module.addImport("ztls", dep.module("ztls"));
+    test_module.addImport("ztls", ztls.module("ztls"));
+    if (tls) |dep| test_module.addImport("tls", dep.module("tls"));
     test_module.addImport("dart_dl", dart_dl_module);
     test_module.addIncludePath(b.path("src/dart-dl"));
     test_module.addCSourceFile(.{ .file = b.path("src/dart-dl/dart_api_dl.c"), .flags = &.{} });
@@ -125,6 +137,7 @@ pub fn build(b: *std.Build) void {
     test_module.addAnonymousImport("test_certs", .{
         .root_source_file = test_certs.add("test_certs.zig",
             \\pub const ca = @embedFile("ca_cert.pem");
+            \\pub const client_key = @embedFile("client_key.pem");
             \\pub const chain = @embedFile("localhost_cert.pem");
             \\pub const key = @embedFile("localhost_key.pem");
             \\pub const encrypted_key = @embedFile("localhost_encrypted_key.pem");
@@ -135,6 +148,9 @@ pub fn build(b: *std.Build) void {
             \\pub const rsa_chain = @embedFile("localhost_rsa_cert.pem");
             \\pub const rsa_pkcs1_key = @embedFile("localhost_rsa_pkcs1_key.pem");
             \\pub const rsa_legacy_key = @embedFile("localhost_rsa_legacy_key.pem");
+            \\pub const rsa2560_chain = @embedFile("localhost_rsa2560_cert.pem");
+            \\pub const rsa2560_key = @embedFile("localhost_rsa2560_key.pem");
+            \\pub const long_chain = @embedFile("localhost_long_cert.pem");
             \\
         ),
     });
