@@ -114,7 +114,13 @@ pub fn tick(r: *Reactor, wait_us: u32, out: [*]*ExchangeView, max: u32) TickResu
     r.drainIncoming();
     r.drainResumes();
     r.drainWritersWanted();
-    r.pending = tickWithSignalStack(executor, .fromMicroseconds(wait_us)) catch false;
+    // A pass runs the tasks Dart's answers woke, then polls. With a wait
+    // it would poll for that long past an exchange such a task made
+    // ready, so those tasks run in a pass with none.
+    r.pending = tickWithSignalStack(executor, .zero) catch false;
+    if (wait_us != 0 and !r.pending and r.ready.isEmpty()) {
+        r.pending = tickWithSignalStack(executor, .fromMicroseconds(wait_us)) catch false;
+    }
     var n: u32 = 0;
     while (n < max) : (n += 1) {
         const node = r.ready.pop() orelse break;

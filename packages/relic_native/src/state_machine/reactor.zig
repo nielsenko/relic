@@ -21,6 +21,7 @@ const SparePool = @import("../reactor.zig").SparePool;
 const kept_spare_buffers = @import("../reactor.zig").kept_spare_buffers;
 const trim_spare_ms = @import("../reactor.zig").trim_spare_ms;
 pub const nowMs = @import("../reactor.zig").nowMs;
+const msOf = @import("../reactor.zig").msOf;
 const Conn = conn_mod.Conn;
 
 const ExchangeView = abi.ExchangeView;
@@ -253,6 +254,12 @@ pub const Reactor = struct {
         }
     }
 
+    /// Whether the tick has an exchange, an event or a connection to run
+    /// again for Dart, so a poll must not wait.
+    fn hasWorkForDart(self: *const Reactor) bool {
+        return !self.ready.isEmpty() or !self.dirty.isEmpty() or !self.events.isEmpty();
+    }
+
     /// The earliest deadline in the heap, in milliseconds, or null.
     fn nextDeadline(self: *Reactor) ?i64 {
         const d = self.deadlines.peek() orelse return null;
@@ -262,22 +269,42 @@ pub const Reactor = struct {
     pub fn tick(self: *Reactor, wait_us: u32, out: [*]*ExchangeView, max: u32) TickResult {
         self.loop.adoptThread();
         defer self.loop.releaseThread();
-        var now = nowMs();
+        var polled = zio.now();
+        var now = msOf(polled);
         self.date.refresh(now);
         self.takeIncoming(now);
         self.applyDirty(now);
         self.expireDeadlines(now);
+        // zio queues the callback of an operation that completes as it is
+        // posted, a send on epoll or kqueue, and polls without a wait while
+        // one is queued. Run here, they leave the poll its wait. The
+        // callback of a response's send also posts the receive for the
+        // next request. Run by the poll, it does so behind the poll's look
+        // at the backend, and the request waits a tick. A tick on epoll
+        // then took 32 of 64 saturating connections, and a GCP c4 guest
+        // served a tenth fewer requests.
+        self.loop.processCompletions();
         self.runDeferredRecvs();
-        var wait_ns: u64 = @as(u64, wait_us) * std.time.ns_per_us;
-        if (!self.ready.isEmpty() or !self.dirty.isEmpty()) wait_ns = 0;
-        if (self.nextDeadline()) |at| {
-            const left: u64 = @intCast(@max(0, at - now));
-            wait_ns = @min(wait_ns, left * std.time.ns_per_ms);
+        var left_ns: u64 = @as(u64, wait_us) * std.time.ns_per_us;
+        // A poll that waits also comes back for the loop's own work, on
+        // io_uring for the send of a response this tick applied. The
+        // second poll waits out the rest.
+        for (0..2) |_| {
+            var wait_ns = left_ns;
+            if (self.hasWorkForDart()) wait_ns = 0;
+            if (self.nextDeadline()) |at| {
+                const left: u64 = @intCast(@max(0, at - now));
+                wait_ns = @min(wait_ns, left * std.time.ns_per_ms);
+            }
+            self.loop.poll(.fromNanoseconds(@intCast(wait_ns))) catch {};
+            const before = polled;
+            polled = zio.now();
+            now = msOf(polled);
+            self.expireDeadlines(now);
+            self.runDeferredRecvs();
+            left_ns -|= @intCast(before.durationTo(polled).toNanoseconds());
+            if (left_ns == 0 or self.hasWorkForDart()) break;
         }
-        self.loop.poll(.{ .value = @intCast(wait_ns) }) catch {};
-        now = nowMs();
-        self.expireDeadlines(now);
-        self.runDeferredRecvs();
         if (now >= self.next_trim_ms) {
             self.trimSpareBuffers(kept_spare_buffers);
             self.next_trim_ms = now + trim_spare_ms;
