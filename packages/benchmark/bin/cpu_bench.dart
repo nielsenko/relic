@@ -8,6 +8,7 @@
 //
 //   dart run bin/cpu_bench.dart -- dart run bin/load_serve.dart native 1
 //   dart run bin/cpu_bench.dart --connections=64 --seconds=10 -- ./hello 4
+//   dart run bin/cpu_bench.dart --rate=60000 -- ./hello 4
 //
 // The command must listen on --url, http://127.0.0.1:18098/plaintext by
 // default. The tool measures its process and the children it forks
@@ -39,6 +40,14 @@ enum CpuBenchOption<V> implements OptionDefinition<V> {
       argName: 'seconds',
       helpText: 'Seconds of load the CPU time is read over',
       defaultsTo: 6,
+      min: 1,
+    ),
+  ),
+
+  rate(
+    IntOption(
+      argName: 'rate',
+      helpText: 'Requests a second zrk sends, a closed loop without it',
       min: 1,
     ),
   ),
@@ -93,6 +102,7 @@ Future<void> main(List<String> args) async {
   final command = args.sublist(split + 1);
   final connections = config.value(CpuBenchOption.connections);
   final seconds = config.value(CpuBenchOption.seconds);
+  final rate = config.optionalValue(CpuBenchOption.rate);
   final url = config.value(CpuBenchOption.url);
   final label = config.optionalValue(CpuBenchOption.label) ?? command.join(' ');
   final headers = config.value(CpuBenchOption.browser)
@@ -114,13 +124,20 @@ Future<void> main(List<String> args) async {
     await Future<void>.delayed(const Duration(seconds: 1));
     pids = await _processTree(server.pid);
     counters = CounterMeter.open(pids);
-    await runZrk(url, connections: connections, seconds: 2, headers: headers);
+    await runZrk(
+      url,
+      connections: connections,
+      seconds: 2,
+      rate: rate,
+      headers: headers,
+    );
     final before = await _cpuTime(pids);
     counters?.begin();
     final result = await runZrk(
       url,
       connections: connections,
       seconds: seconds,
+      rate: rate,
       headers: headers,
     );
     final use = counters?.end(result.responses);
