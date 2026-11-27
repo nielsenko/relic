@@ -15,6 +15,7 @@ import 'package:web_socket/web_socket.dart';
 
 import 'bindings.dart' as native;
 import 'linger_budget.dart';
+import 'linger_gate.dart';
 
 part 'native_web_socket.dart';
 
@@ -458,14 +459,14 @@ final class NativeAdapter implements Adapter {
     var handedOver = false;
     var parked = false;
     var batches = 0;
-    // Whether the next tick waits in the kernel for a request.
-    var linger = false;
+    // The microseconds the next tick waits in the kernel for a request.
+    var linger = 0;
     try {
       while (true) {
         _drainAgain = false;
-        final lingered = linger;
-        linger = false;
-        final tick = lingered ? _lingerTick() : _tick(0);
+        final lingered = linger > 0;
+        final tick = lingered ? _lingerTick(linger) : _tick(0);
+        linger = 0;
         final n = tick.count;
         final pending = tick.pending;
         if (_handOver(n, sink)) handedOver = true;
@@ -481,7 +482,9 @@ final class NativeAdapter implements Adapter {
           // A wait caught these requests, so the next one is a pause away
           // too. The tick that sends their answers waits for it, which
           // saves the tick that would poll in between and find nothing.
-          linger = lingered && !handedOver && _inFlight.isEmpty;
+          if (lingered && !handedOver && _inFlight.isEmpty) {
+            linger = _lingerWait();
+          }
           continue;
         }
         // Answers handed over this turn come from microtasks. End the turn
@@ -499,14 +502,15 @@ final class NativeAdapter implements Adapter {
           parked = true;
           return;
         }
-        if (lingered) {
+        // A short wait catches the next request without the waiter's thread
+        // handoff. The drain parks when one just came back with nothing, or
+        // when lingers have stopped catching.
+        if (!lingered) linger = _lingerWait();
+        if (linger == 0) {
           native.reactorWait(_reactor);
           parked = true;
           return;
         }
-        // A short wait catches the next request without the waiter's thread
-        // handoff.
-        linger = true;
       }
     } finally {
       _inDrain = false;
@@ -532,22 +536,39 @@ final class NativeAdapter implements Adapter {
         : native.reactorTick(_reactor, waitUs, _exchangesOut, _batchSize),
   );
 
-  /// One reactor tick that waits in the kernel for a request, as long as
-  /// [_lingerBudget] lets it.
+  /// The microseconds the drain lingers now that it has gone idle, or 0
+  /// when it parks at once.
+  ///
+  /// [_lingerTick] must follow at once when this is not 0.
+  int _lingerWait() {
+    if (!_lingerGate.admit()) return 0;
+    _lingerStart = _clock.elapsedMicroseconds;
+    // A linger the shut gate lets through to look is more likely to catch
+    // nothing than not.
+    if (!_lingerGate.open) return LingerBudget.short;
+    return _lingerBudget.take(_lingerStart);
+  }
+
+  /// One reactor tick that waits in the kernel for a request, for the
+  /// [wait] microseconds [_lingerWait] gave it.
   ///
   /// The drain lingers only with no exchange in flight, so no handler
   /// waits behind it. The event loop is still held for that long.
-  native.TickResult _lingerTick() {
-    final start = _clock.elapsedMicroseconds;
-    final tick = _tick(_lingerBudget.take(start));
-    _lingerBudget.held(_clock.elapsedMicroseconds - start);
+  native.TickResult _lingerTick(int wait) {
+    final tick = _tick(wait);
+    _lingerBudget.held(_clock.elapsedMicroseconds - _lingerStart);
+    _lingerGate.record(caught: tick.count > 0);
     return tick;
   }
 
+  final _lingerGate = LingerGate();
   final _lingerBudget = LingerBudget();
 
   /// The clock of [_lingerBudget].
   final _clock = Stopwatch()..start();
+
+  /// When the linger [_lingerWait] last sized started, on [_clock].
+  var _lingerStart = 0;
 
   /// Hands what a tick produced to Dart, events first, then the [n] new
   /// exchanges. True when a handler is still at work on one of them.
