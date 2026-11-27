@@ -14,6 +14,7 @@ import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket/web_socket.dart';
 
 import 'bindings.dart' as native;
+import 'linger_budget.dart';
 
 part 'native_web_socket.dart';
 
@@ -464,7 +465,7 @@ final class NativeAdapter implements Adapter {
         _drainAgain = false;
         final lingered = linger;
         linger = false;
-        final tick = _tick(lingered ? _linger.inMicroseconds : 0);
+        final tick = lingered ? _lingerTick() : _tick(0);
         final n = tick.count;
         final pending = tick.pending;
         if (_handOver(n, sink)) handedOver = true;
@@ -531,11 +532,22 @@ final class NativeAdapter implements Adapter {
         : native.reactorTick(_reactor, waitUs, _exchangesOut, _batchSize),
   );
 
-  /// How long an idle tick waits in the kernel before the isolate parks.
+  /// One reactor tick that waits in the kernel for a request, as long as
+  /// [_lingerBudget] lets it.
+  ///
   /// The drain lingers only with no exchange in flight, so no handler
-  /// waits behind it. The event loop is still held for up to this long,
-  /// which is what a timer or other work on the isolate can be late by.
-  static const _linger = Duration(microseconds: 100);
+  /// waits behind it. The event loop is still held for that long.
+  native.TickResult _lingerTick() {
+    final start = _clock.elapsedMicroseconds;
+    final tick = _tick(_lingerBudget.take(start));
+    _lingerBudget.held(_clock.elapsedMicroseconds - start);
+    return tick;
+  }
+
+  final _lingerBudget = LingerBudget();
+
+  /// The clock of [_lingerBudget].
+  final _clock = Stopwatch()..start();
 
   /// Hands what a tick produced to Dart, events first, then the [n] new
   /// exchanges. True when a handler is still at work on one of them.
