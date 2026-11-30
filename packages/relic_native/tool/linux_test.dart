@@ -1,11 +1,9 @@
-// Runs the Zig tests in a Linux container, once with the io_uring
-// syscalls allowed and once under Docker's default seccomp profile, which
-// blocks them. zio's auto backend takes io_uring in the first run and
-// falls back to epoll in the second. The repo is mounted read-only and
-// the package copied out of it, since zig fetches zio into a zig-pkg
-// directory next to build.zig.
+// Runs the Zig tests in a Linux container on epoll, the backend the
+// library builds for. The repo is mounted read-only and the package
+// copied out of it, since zig fetches zio into a zig-pkg directory next
+// to build.zig.
 //
-//   dart run tool/linux_test.dart               # relic_native, both backends
+//   dart run tool/linux_test.dart               # relic_native
 //   dart run tool/linux_test.dart --zio=<path>  # and the suite of a zio checkout
 //
 // Needs Docker. Every run builds the image from tool/linux/Dockerfile,
@@ -22,18 +20,12 @@ Future<void> main(List<String> args) async {
   final zio = _zioCheckout(args);
   await _ensureImage(package);
 
-  var failed = false;
-  for (final (name, options) in [
-    ('io_uring', ['--security-opt', 'seccomp=unconfined']),
-    ('epoll', <String>[]),
-  ]) {
-    stdout.writeln('== relic_native on $name');
-    failed |= !await _run(
-      [...options, '-v', '$repo:$repo:ro'],
-      'cp -r $package /work && cd /work && '
-      'zig build test --cache-dir /tmp/zc --summary all',
-    );
-  }
+  stdout.writeln('== relic_native');
+  var failed = !await _run(
+    ['-v', '$repo:$repo:ro'],
+    'cp -r $package /work && cd /work && '
+    'zig build test --cache-dir /tmp/zc --summary all',
+  );
   if (zio != null) {
     for (final backend in ['epoll', 'io_uring']) {
       stdout.writeln('== zio on $backend');

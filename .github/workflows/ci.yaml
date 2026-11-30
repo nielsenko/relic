@@ -244,13 +244,6 @@ jobs:
         working-directory: packages/relic_native
         run: zig build test -Dcore=${{ matrix.core }} --summary all
 
-      # zio takes io_uring where the kernel allows it, as these runners do.
-      # Its epoll fallback gets a run of its own.
-      - name: Run Zig Tests On Epoll
-        if: ${{ matrix.os == 'ubuntu-latest' }}
-        working-directory: packages/relic_native
-        run: zig build test -Dcore=${{ matrix.core }} -Dbackend=epoll --summary all
-
   # Only the Zig tests: a sanitizer runtime has to be in the process from
   # the start, and the Dart VM dlopens the library long after that.
   zig_tsan:
@@ -273,10 +266,6 @@ jobs:
       - name: Run Zig Tests Under TSan
         working-directory: packages/relic_native
         run: zig build test -Dsanitize-thread -Dcore=${{ matrix.core }} --summary all
-
-      - name: Run Zig Tests Under TSan On Epoll
-        working-directory: packages/relic_native
-        run: zig build test -Dsanitize-thread -Dcore=${{ matrix.core }} -Dbackend=epoll --summary all
 
   docs-markdown-lint:
     name: Markdown lint for docs
