@@ -1,7 +1,8 @@
 // Runs the Zig tests in a Linux container on epoll, the backend the
 // library builds for. The repo is mounted read-only and the package
 // copied out of it, since zig fetches zio into a zig-pkg directory next
-// to build.zig.
+// to build.zig. The copy leaves out the package's own build output and
+// caches, which run to gigabytes.
 //
 //   dart run tool/linux_test.dart               # relic_native
 //   dart run tool/linux_test.dart --zio=<path>  # and the suite of a zio checkout
@@ -23,7 +24,9 @@ Future<void> main(List<String> args) async {
   stdout.writeln('== relic_native');
   var failed = !await _run(
     ['-v', '$repo:$repo:ro'],
-    'cp -r $package /work && cd /work && '
+    'mkdir /work && tar -C $package --exclude=./.zig-cache '
+    '--exclude=./zig-out --exclude=./.dart_tool -cf - . | '
+    'tar -C /work -xf - && cd /work && '
     'zig build test --cache-dir /tmp/zc --summary all',
   );
   if (zio != null) {
