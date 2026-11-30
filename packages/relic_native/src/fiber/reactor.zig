@@ -88,11 +88,17 @@ pub const Reactor = struct {
     /// Connections that wait for input with no task, on a poll of their
     /// socket.
     parked: u32 = 0,
-    /// Connections whose poll ended, for the next tick to spawn a task
-    /// for. On Windows the loops of a group share a completion port, and
-    /// the callback of a poll runs on the thread of whichever loop
-    /// dequeues it, the acceptor's among them.
+    /// Connections whose poll ended, for a tick to spawn a task for. On
+    /// Windows the loops of a group share a completion port, and the
+    /// callback of a poll runs on the thread of whichever loop dequeues
+    /// it, the acceptor's among them.
     resumes: Mpsc = undefined,
+    /// A tick is running the loop. Read and written on the thread that
+    /// is bound to the executor.
+    in_tick: bool = false,
+    /// A pass of the running tick listed a connection in `resumes`, with
+    /// no poke of the waiter: the tick starts its task itself.
+    resume_listed: bool = false,
     /// Where Buffers come from, the server's `buffers_gpa`.
     buffers_gpa: std.mem.Allocator,
     spare: SparePool(Buffers) = .{},
@@ -149,6 +155,7 @@ pub const Reactor = struct {
     /// task could be spawned for waits for the next tick.
     /// Assumes relic_reactor_tick has bound the executor to this thread.
     pub fn drainResumes(self: *Reactor) void {
+        self.resume_listed = false;
         while (self.resumes.pop()) |node| {
             const c: *Connection = @fieldParentPtr("resume_node", node);
             resetSpawnStreak(&self.rt.main_executor);
@@ -189,6 +196,12 @@ pub fn bindThread(executor: *Executor) void {
     Executor.current_DO_NOT_ACCESS_DIRECTLY = executor;
     executor.loop.adoptThread();
     resetSpawnStreak(executor);
+}
+
+/// Whether the calling thread is bound to `executor`, as it is inside a
+/// tick of the executor's reactor.
+pub fn isBound(executor: *const Executor) bool {
+    return Executor.current_DO_NOT_ACCESS_DIRECTLY == executor;
 }
 
 pub fn unbindThread(executor: *Executor) void {

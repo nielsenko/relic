@@ -105,6 +105,15 @@ pub fn createReactor(srv: *Server, port: dart.Dart_Port_DL) !*Reactor {
     return r;
 }
 
+/// Starts the tasks of the parked connections whose poll came back in
+/// the tick's last pass, and runs them in a pass with no wait, so the
+/// request of such a connection goes out with this tick.
+fn runListedResumes(r: *Reactor, executor: *Executor) void {
+    if (!r.resume_listed) return;
+    r.drainResumes();
+    r.pending = executor.tick(.zero) catch false;
+}
+
 pub fn tick(r: *Reactor, wait_us: u32, out: [*]*ExchangeView, max: u32) TickResult {
     const executor = &r.rt.main_executor;
     // The drains spawn tasks, which needs a binding, and the tick keeps
@@ -119,13 +128,19 @@ pub fn tick(r: *Reactor, wait_us: u32, out: [*]*ExchangeView, max: u32) TickResu
     // A pass runs the tasks Dart's answers woke, then polls. With a wait
     // it would poll for that long past an exchange such a task made
     // ready, so those tasks run in a pass with none.
+    r.in_tick = true;
+    defer r.in_tick = false;
     const first = tickWithSignalStack(executor, .zero);
     r.pending = first catch false;
+    runListedResumes(r, executor);
     if (wait_us != 0 and !r.pending and r.ready.isEmpty()) {
         // The first pass gave the thread its signal stack, and only the
         // reactor's tasks ran since.
         r.pending = if (first) |_| executor.tick(.fromMicroseconds(wait_us)) catch false else |_| false;
+        runListedResumes(r, executor);
     }
+    // One that the last pass listed is for the next tick, at once.
+    if (r.resume_listed) r.pending = true;
     // Dart asks how long a tick took only of one it let wait.
     r.tick_us = if (wait_us == 0) 0 else @intCast(@min(started.durationTo(zio.now()).toMicroseconds(), std.math.maxInt(u32)));
     var n: u32 = 0;
