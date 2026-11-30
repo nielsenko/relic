@@ -542,11 +542,10 @@ final class NativeAdapter implements Adapter {
   /// [_lingerTick] must follow at once when this is not 0.
   int _lingerWait() {
     if (!_lingerGate.admit()) return 0;
-    _lingerStart = _clock.elapsedMicroseconds;
     // A linger the shut gate lets through to look is more likely to catch
     // nothing than not.
     if (!_lingerGate.open) return LingerBudget.short;
-    return _lingerBudget.take(_lingerStart);
+    return _lingerBudget.take(native.reactorClock(_reactor));
   }
 
   /// One reactor tick that waits in the kernel for a request, for the
@@ -556,19 +555,16 @@ final class NativeAdapter implements Adapter {
   /// waits behind it. The event loop is still held for that long.
   native.TickResult _lingerTick(int wait) {
     final tick = _tick(wait);
-    _lingerBudget.held(_clock.elapsedMicroseconds - _lingerStart);
+    _lingerBudget.held(native.reactorTickTook(_reactor));
     _lingerGate.record(caught: tick.count > 0);
     return tick;
   }
 
   final _lingerGate = LingerGate();
+
+  /// The budget for the drain's lingers, on the reactor's clock, so a linger
+  /// costs no clock read here.
   final _lingerBudget = LingerBudget();
-
-  /// The clock of [_lingerBudget].
-  final _clock = Stopwatch()..start();
-
-  /// When the linger [_lingerWait] last sized started, on [_clock].
-  var _lingerStart = 0;
 
   /// Hands what a tick produced to Dart, events first, then the [n] new
   /// exchanges. True when a handler is still at work on one of them.

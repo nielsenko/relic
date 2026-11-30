@@ -185,6 +185,20 @@ pub fn Abi(comptime Core: type) type {
             return r.events.take(out, max);
         }
 
+        /// The reactor's monotonic clock in microseconds. The state
+        /// machine core answers with its loop's last reading, the end of
+        /// the last tick's wait, and reads no clock for it.
+        pub fn relic_reactor_clock_us(r: *Reactor) callconv(.c) i64 {
+            return Core.clockUs(r);
+        }
+
+        /// The microseconds the last relic_reactor_tick took from its
+        /// start to the end of its last wait. The fiber core measures
+        /// only a tick that was given a wait, and answers 0 for another.
+        pub fn relic_reactor_tick_us(r: *Reactor) callconv(.c) u32 {
+            return Core.tickUs(r);
+        }
+
         /// Arms the waiter, which posts one message to the isolate's port
         /// once the loop has events or the reactor's next deadline is due.
         /// Called when a tick left nothing to do.
