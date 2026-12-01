@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:relic_core/relic_core.dart';
@@ -6,6 +7,19 @@ import 'package:test/test.dart';
 import 'conformance.dart';
 
 Response _ok(Request request) => Response.ok(body: Body.fromString('ok'));
+
+/// Answers with the connection info of the request.
+Response _echoConnectionInfo(Request request) =>
+    Response.ok(body: Body.fromString('${request.connectionInfo}'));
+
+/// Sends a request on [socket] and returns the body of the answer.
+Future<String> _bodyOver(Socket socket) async {
+  socket.write('GET / HTTP/1.0\r\nHost: localhost\r\n\r\n');
+  final reply = await utf8
+      .decodeStream(socket)
+      .timeout(const Duration(seconds: 5));
+  return splitHead(reply).body;
+}
 
 void addressTests(AdapterConformance conformance) {
   RelicServer? server;
@@ -53,6 +67,85 @@ void addressTests(AdapterConformance conformance) {
     await expectLater(
       Socket.connect(InternetAddress.loopbackIPv4, server!.port),
       throwsA(isA<SocketException>()),
+    );
+  });
+
+  test('Given a server on the IPv4 loopback, '
+      'when a client sends a request over it, '
+      'then the connection info holds the address and port of the client '
+      'and the port of the server', () async {
+    server = await conformance.serve(
+      _echoConnectionInfo,
+      address: InternetAddress.loopbackIPv4,
+    );
+    final socket = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      server!.port,
+    );
+    addTearDown(socket.destroy);
+    final clientPort = socket.port;
+
+    final body = await _bodyOver(socket);
+
+    expect(
+      body,
+      'ConnectionInfo(remote: 127.0.0.1:$clientPort, '
+      'local port:${server!.port})',
+    );
+  });
+
+  test('Given a server on the IPv6 loopback, '
+      'when a client sends a request over it, '
+      'then the connection info holds the address and port of the client '
+      'and the port of the server', () async {
+    server = await conformance.serve(
+      _echoConnectionInfo,
+      address: InternetAddress.loopbackIPv6,
+    );
+    final socket = await Socket.connect(
+      InternetAddress.loopbackIPv6,
+      server!.port,
+    );
+    addTearDown(socket.destroy);
+    final clientPort = socket.port;
+
+    final body = await _bodyOver(socket);
+
+    expect(
+      body,
+      'ConnectionInfo(remote: [::1]:$clientPort, '
+      'local port:${server!.port})',
+    );
+  });
+
+  test('Given a handler that keeps the first request of a connection, '
+      'when its connection info is first read after a second request on '
+      'the connection was answered, '
+      'then it holds the address and port of the client '
+      'and the port of the server', () async {
+    Request? first;
+    server = await conformance.serve((request) {
+      first ??= request;
+      return Response.ok(body: Body.fromString('ok'));
+    }, address: InternetAddress.loopbackIPv4);
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final url = Uri.http('127.0.0.1:${server!.port}');
+    final answer = await (await client.getUrl(url)).close();
+    final clientPort = answer.connectionInfo!.localPort;
+    await answer.drain<void>();
+    final second = await (await client.getUrl(url)).close();
+    await second.drain<void>();
+    expect(
+      second.connectionInfo!.localPort,
+      clientPort,
+      reason: 'one connection carries both requests',
+    );
+
+    expect(
+      '${first!.connectionInfo}',
+      'ConnectionInfo(remote: 127.0.0.1:$clientPort, '
+          'local port:${server!.port})',
     );
   });
 }
