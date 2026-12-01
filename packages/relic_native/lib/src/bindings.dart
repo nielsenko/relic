@@ -61,8 +61,15 @@ final class ExchangeView extends Struct {
   /// in src/abi.zig.
   @Uint64()
   external int bits;
-  @Array(16)
-  external Array<Uint8> remoteAddr;
+
+  /// The first eight bytes of the remote address, which is 4 or 16 bytes
+  /// in network order, as the word that holds them.
+  @Uint64()
+  external int remoteAddrLow;
+
+  /// The last eight bytes of the remote address.
+  @Uint64()
+  external int remoteAddrHigh;
   external Pointer<Uint8> head;
   @Uint32()
   external int headLen;
