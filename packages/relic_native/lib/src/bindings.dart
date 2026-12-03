@@ -123,11 +123,6 @@ final class Stats extends Struct {
 @Native<IntPtr Function(Pointer<Void>)>(symbol: 'relic_init_dart_api')
 external int initDartApi(Pointer<Void> data);
 
-/// The connection core the library is built with: 0 for the fiber core,
-/// 1 for the state machine core.
-@Native<Uint8 Function()>(symbol: 'relic_native_core', isLeaf: true)
-external int nativeCore();
-
 /// The server for [group], bound now or by another isolate before. Null
 /// with the reason in [failure], a `BindFailure`, when binding fails.
 /// [pem] is null for plain HTTP.
@@ -259,8 +254,6 @@ external int reactorClock(Pointer<Void> reactor);
 
 /// The microseconds the last [reactorTick] took, from its start to the
 /// end of its last wait.
-///
-/// The fiber core measures only a tick that was given a wait.
 @Native<Uint32 Function(Pointer<Void>)>(
   symbol: 'relic_reactor_tick_us',
   isLeaf: true,

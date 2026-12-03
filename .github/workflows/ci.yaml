@@ -219,15 +219,13 @@ jobs:
           flags: relic_native
 
   zig_tests:
-    name: Run Zig Tests (${{ matrix.os }}, ${{ matrix.core }})
+    name: Run Zig Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-        # Each connection core, whichever one build.zig defaults to.
-        core: [fiber, state_machine]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -242,18 +240,14 @@ jobs:
       # panics here.
       - name: Run Zig Tests
         working-directory: packages/relic_native
-        run: zig build test -Dcore=${{ matrix.core }} --summary all
+        run: zig build test --summary all
 
   # Only the Zig tests: a sanitizer runtime has to be in the process from
   # the start, and the Dart VM dlopens the library long after that.
   zig_tsan:
-    name: Run Zig Tests Under ThreadSanitizer (${{ matrix.core }})
+    name: Run Zig Tests Under ThreadSanitizer
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        core: [fiber, state_machine]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -265,7 +259,7 @@ jobs:
 
       - name: Run Zig Tests Under TSan
         working-directory: packages/relic_native
-        run: zig build test -Dsanitize-thread -Dcore=${{ matrix.core }} --summary all
+        run: zig build test -Dsanitize-thread --summary all
 
   docs-markdown-lint:
     name: Markdown lint for docs
