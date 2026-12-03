@@ -404,8 +404,10 @@ external void wsUpgrade(
   int threshold,
 );
 
-/// Queues a frame for the peer, with [data] as its payload. False when
-/// the node could not be allocated, and [data] is then still Dart's.
+/// Queues a frame for the peer, with a copy of the [length] bytes at
+/// [data] as its payload.
+///
+/// Returns false when the native side has no memory for the frame.
 @Native<Bool Function(Pointer<ExchangeView>, Pointer<Uint8>, Size, Uint8)>(
   symbol: 'relic_ws_send',
   isLeaf: true,

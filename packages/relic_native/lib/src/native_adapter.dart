@@ -1373,11 +1373,8 @@ final class NativeExchange extends LinkedListEntry<NativeExchange>
   void _wsSend(WebSocketOpcode opcode, Uint8List payload) {
     if (_stage != _Stage.webSocket) return;
     final view = _view!;
-    var buffer = nullptr.cast<Uint8>();
-    if (payload.isNotEmpty) buffer = _nativeCopy(payload);
     _adapter._scheduleDrain();
-    if (!native.wsSend(view, buffer, payload.length, opcode.code)) {
-      if (buffer != nullptr) native.free(buffer, payload.length);
+    if (!native.wsSend(view, payload.address, payload.length, opcode.code)) {
       // Out of memory.
       abort();
     }
