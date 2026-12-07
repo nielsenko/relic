@@ -33,6 +33,13 @@
 // `--tls` serves the local targets over TLS with relic_native's test
 // certificates. zrk does not verify an https URL.
 //
+// A closed loop finds the saturation rate of the server only while it
+// keeps every isolate or thread of the server busy. Where the server's
+// process used under 97% of them in the closed-loop runs, the load or
+// something the server waits for set the rate, and the table marks the
+// rows of that rate with `*`. A local target has as many as its isolates.
+// `--ways=4` gives the number for the servers given as URLs.
+//
 // `--napi-device=vsrv` meters the NAPI threads of network device vsrv
 // beside the server, as the server's share of the network stack, when the
 // server takes its packets from a device with threaded NAPI, such as one
@@ -131,6 +138,18 @@ final class Measurement {
   /// The coefficient of variation of [saturationRuns].
   final double saturationCv;
 
+  /// Cores the server process kept busy in each of the closed-loop runs,
+  /// or empty when its CPU time could not be read.
+  final List<double> saturationCores;
+
+  /// The isolates or threads the server serves requests on, or null when
+  /// that is not known.
+  final int? ways;
+
+  /// Whether the closed-loop runs filled the server, as [isFilled] has it,
+  /// or null when [ways] or the CPU time is not known.
+  bool? get saturationFilled => isFilled(saturationCores, ways);
+
   /// Instructions the server spent per request in each of the closed-loop
   /// runs, or empty without hardware counters.
   final List<double> saturationInstructions;
@@ -150,6 +169,8 @@ final class Measurement {
     required this.napiCores,
     required this.saturationRuns,
     required this.saturationCv,
+    required this.saturationCores,
+    required this.ways,
     required this.saturationInstructions,
     required this.counters,
   });
@@ -179,6 +200,9 @@ final class Measurement {
     'napiCores': ?napiCores,
     'saturationRuns': saturationRuns,
     'saturationCv': saturationCv,
+    if (saturationCores.isNotEmpty) 'saturationCores': saturationCores,
+    'ways': ?ways,
+    'saturationFilled': ?saturationFilled,
     if (saturationInstructions.isNotEmpty)
       'saturationInstructionsPerRequest': saturationInstructions,
     ...?counters?.toJson(),
@@ -275,6 +299,17 @@ enum LoadOption<V> implements OptionDefinition<V> {
     ),
   ),
 
+  ways(
+    IntOption(
+      argName: 'ways',
+      helpText:
+          'The isolates or threads of the servers given as URLs. A '
+          'saturation rate reached on under 97% of them is marked as one '
+          'that did not fill the server.',
+      min: 1,
+    ),
+  ),
+
   serverCpus(
     StringOption(
       argName: 'server-cpus',
@@ -345,6 +380,7 @@ Future<void> main(List<String> args) async {
   final loadThreads = config.value(LoadOption.loadThreads);
   final tls = config.value(LoadOption.tls);
   final napiDevice = config.optionalValue(LoadOption.napiDevice);
+  final urlWays = config.optionalValue(LoadOption.ways);
   final serverCpus = switch (config.optionalValue(LoadOption.serverCpus)) {
     final list? => parseCpuList(list),
     null => null,
@@ -397,8 +433,10 @@ Future<void> main(List<String> args) async {
       );
       for (final (:name, :workload, connections: open) in planned) {
         final closedLoop = <int>[];
+        final closedLoopCores = <double>[];
         final closedLoopInstructions = <double>[];
         for (var run = 0; run < saturationRuns; run++) {
+          await meter?.begin();
           counters?.begin();
           final saturation = await _zrk(
             base,
@@ -410,7 +448,9 @@ Future<void> main(List<String> args) async {
             keep: raw == null ? null : '$raw/$target-$name-closed-${run + 1}',
           );
           final use = counters?.end(saturation.responses);
+          final cores = await meter?.end();
           closedLoop.add(saturation.rps.round());
+          if (cores != null) closedLoopCores.add(cores);
           if (use != null) closedLoopInstructions.add(use.instructions);
         }
         final rates = spread([for (final rps in closedLoop) rps.toDouble()]);
@@ -418,9 +458,13 @@ Future<void> main(List<String> args) async {
         final instructions = closedLoopInstructions.isEmpty
             ? null
             : spread(closedLoopInstructions);
+        final ways = local[target]?.isolates ?? urlWays;
+        final filled = isFilled(closedLoopCores, ways);
         stderr.writeln(
           '  $name: saturates at $sat rps '
           '(cv ${_percent(rates.cv)}), runs ${closedLoop.join(' ')}'
+          '${closedLoopCores.isEmpty ? '' : ', ${spread(closedLoopCores).mean.toStringAsFixed(2)}${ways == null ? '' : ' of $ways'} cores'}'
+          '${filled ?? true ? '' : ', SERVER NOT FILLED'}'
           '${instructions == null ? '' : ', ${_thousands(instructions.mean)} k instructions per request (cv ${_percent(instructions.cv)})'}',
         );
         for (final load in loads) {
@@ -454,6 +498,8 @@ Future<void> main(List<String> args) async {
               napiCores: napiCores,
               saturationRuns: closedLoop,
               saturationCv: rates.cv,
+              saturationCores: closedLoopCores,
+              ways: ways,
               saturationInstructions: closedLoopInstructions,
               counters: use,
             ),
@@ -612,6 +658,7 @@ String _markdown(
   final spender = results.any((m) => m.counters?.scope == 'cpus')
       ? "the server's CPUs"
       : 'the server process';
+  final marked = results.any((m) => m.saturationFilled != null);
   final buffer = StringBuffer()
     ..writeln(
       '$connections connections from zrk on $loadThreads threads, '
@@ -621,7 +668,8 @@ String _markdown(
       'run divided by its wall time'
       '${napi ? ', napi cores the same for the NAPI threads of its network device' : ''}'
       '${counted ? ', k instr and k cycles the thousands of instructions and CPU cycles $spender spent per request' : ''}'
-      '${kernel ? ', kernel the share of those instructions spent in kernel mode' : ''}.',
+      '${kernel ? ', kernel the share of those instructions spent in kernel mode' : ''}.'
+      '${marked ? ' An offered rate with a * is a share of a saturation rate that did not fill the server, whose process used under ${(filledShare * 100).round()}% of its isolates or threads in the closed-loop runs, so the load or a wait of the server set that rate.' : ''}',
     )
     ..writeln()
     ..writeln(
@@ -640,7 +688,8 @@ String _markdown(
         : '-';
     buffer.writeln(
       '| ${m.target} | ${m.workload} | ${(m.load * 100).round()}% | '
-      '${m.offeredRps} | ${m.rps.round()} | ${m.p50.toStringAsFixed(2)} | '
+      '${m.offeredRps}${m.saturationFilled ?? true ? '' : ' *'} | '
+      '${m.rps.round()} | ${m.p50.toStringAsFixed(2)} | '
       '${m.p99.toStringAsFixed(2)} | ${m.p999.toStringAsFixed(2)} | '
       '${m.cores?.toStringAsFixed(2) ?? '-'} | '
       '${napi ? '${m.napiCores?.toStringAsFixed(2) ?? '-'} | ' : ''}'

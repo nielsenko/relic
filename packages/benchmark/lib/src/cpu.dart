@@ -80,6 +80,21 @@ List<int> napiThreads(String device) {
   return pids;
 }
 
+/// The share of its isolates or threads a server keeps busy when a closed
+/// loop fills it.
+const filledShare = 0.97;
+
+/// Whether closed-loop runs filled a server of [ways] isolates or threads,
+/// so that its CPU set their rate: its process kept [filledShare] of them
+/// or more busy, by the [cores] of each run. Otherwise the load or
+/// something the server waits for set the rate. Null when [ways] is null
+/// or [cores] is empty.
+bool? isFilled(List<num> cores, int? ways) {
+  if (ways == null || cores.isEmpty) return null;
+  final mean = cores.fold<double>(0, (sum, c) => sum + c) / cores.length;
+  return mean >= filledShare * ways;
+}
+
 /// CPU use of a set of processes together over a run.
 final class CpuMeter {
   final List<int> pids;

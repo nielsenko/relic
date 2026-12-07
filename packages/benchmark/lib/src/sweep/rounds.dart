@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
+import '../cpu.dart';
 import '../hdr.dart';
 
 /// Combines the http_load results of [rounds] rounds in `round-<n>` of
@@ -12,11 +13,13 @@ import '../hdr.dart';
 ///
 /// A measurement of a target, workload and load takes the mean over the
 /// rounds of each rate, latency, core and counter figure, and the sum of
-/// the errors. `saturationRuns` and `saturationInstructionsPerRequest`
-/// hold the closed-loop runs of every round, so their spread includes
-/// what differs between server starts. `roundSaturation` holds the
-/// saturation rate of each round. The table in `<target>.md` lists the
-/// rows of every round, with ` r<n>` after the target.
+/// the errors. `saturationRuns`, `saturationCores` and
+/// `saturationInstructionsPerRequest` hold the closed-loop runs of every
+/// round, so their spread includes what differs between server starts,
+/// and `saturationFilled` is taken over the cores of all of them.
+/// `roundSaturation` holds the saturation rate of each round. The table in
+/// `<target>.md` lists the rows of every round, with ` r<n>` after the
+/// target.
 int combineRounds(Directory out, int rounds) {
   final first = Directory(p.join(out.path, 'round-1'));
   if (!first.existsSync()) return 0;
@@ -76,7 +79,11 @@ const _meanFields = [
   'kernelCyclesPerRequest',
 ];
 
-const _pooledFields = ['saturationRuns', 'saturationInstructionsPerRequest'];
+const _pooledFields = [
+  'saturationRuns',
+  'saturationCores',
+  'saturationInstructionsPerRequest',
+];
 
 /// The measurements of [rounds], one list per round, combined as
 /// [combineRounds] describes. A measurement is matched across rounds by
@@ -118,6 +125,11 @@ List<Map<String, dynamic>> combineMeasurements(
             field: [
               for (final m in same) ...(m[field] as List<dynamic>).cast<num>(),
             ],
+        if (same.every((m) => m['saturationCores'] is List))
+          'saturationFilled': ?isFilled([
+            for (final m in same)
+              ...(m['saturationCores'] as List<dynamic>).cast<num>(),
+          ], same.first['ways'] as int?),
         if (same.every((m) => m['saturationRuns'] is List))
           'saturationCv': _cv([
             for (final m in same)

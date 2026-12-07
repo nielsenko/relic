@@ -819,6 +819,7 @@ final class Sweep {
           'bin/http_load.dart',
           if (napiDevice != null) '--napi-device=$napiDevice',
           if (net.isVeth) '--server-cpus=${net.serverCpus}',
+          '--ways=${target.ways}',
           '--targets=$name=$url',
           ...(load ?? settings.load),
           '--out=${file('md').path}',
