@@ -190,9 +190,10 @@ BENCH
 fi
 sysctl -w kernel.yama.ptrace_scope=0
 # http_load and cpu_bench read the instructions and cycles of the servers
-# as bench, in user and kernel mode. They need an instance created with
-# PMU set, see bench gcp create.
-sysctl -w kernel.perf_event_paranoid=1
+# as bench, in user and kernel mode. Over veth http_load reads them from
+# the servers' CPUs as a whole, which takes 0. They need an instance
+# created with PMU set, see bench gcp create.
+sysctl -w kernel.perf_event_paranoid=0
 PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
 PG_DATA=/var/lib/relic-pg
 if [[ ! -d $PG_DATA ]]; then

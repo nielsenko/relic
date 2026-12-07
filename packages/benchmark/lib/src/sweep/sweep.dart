@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:bench_press/bench_press.dart';
 import 'package:path/path.dart' as p;
 
+import '../counters.dart';
 import 'net.dart';
 import 'processes.dart';
 import 'rounds.dart';
@@ -285,10 +286,10 @@ final class Sweep {
       }
       _cores = await cpuCount();
       _sdks = _selectSdks();
-      final (pmu, why) = _probePmu();
-      await _writeMachine(pmu ? 'yes' : 'no, $why');
+      final (pmu, what) = _probePmu();
+      await _writeMachine(pmu ? 'yes, $what' : 'no, $what');
       if (settings.requirePmu && !pmu) {
-        _log('no hardware counters: $why');
+        _log('no hardware counters: $what');
         return 1;
       }
       if (!await _prepareSdks()) return 1;
@@ -364,19 +365,31 @@ final class Sweep {
     ];
   }
 
-  /// Whether this process can read its own instructions and cycles, in
-  /// user and kernel mode, as http_load reads a server's, and why not.
+  /// Whether http_load can read the instructions and cycles of a server,
+  /// in user and kernel mode, and what it counts or why it cannot. Over
+  /// veth that is the servers' CPUs as a whole. Otherwise it is the
+  /// threads of the server, which this process stands in for.
   (bool, String) _probePmu() {
     var why = '';
-    final counters = PerfCounters.open(
-      pids: [pid],
-      kernel: true,
-      onUnavailable: (reason) => why = reason,
-    );
+    final counters = net.isVeth
+        ? PerfCounters.openCpus(
+            parseCpuList(net.serverCpus),
+            kernel: true,
+            onUnavailable: (reason) => why = reason,
+          )
+        : PerfCounters.open(
+            pids: [pid],
+            kernel: true,
+            onUnavailable: (reason) => why = reason,
+          );
     if (counters == null) return (false, why);
-    final modes = counters.modes;
     counters.close();
-    return (true, modes);
+    return (
+      true,
+      net.isVeth
+          ? 'CPUs ${net.serverCpus} as a whole'
+          : 'the threads of a server',
+    );
   }
 
   Future<void> _writeMachine(String pmu) async {
@@ -805,6 +818,7 @@ final class Sweep {
           'run',
           'bin/http_load.dart',
           if (napiDevice != null) '--napi-device=$napiDevice',
+          if (net.isVeth) '--server-cpus=${net.serverCpus}',
           '--targets=$name=$url',
           ...(load ?? settings.load),
           '--out=${file('md').path}',
