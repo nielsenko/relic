@@ -44,6 +44,14 @@
 // which a GCP instance has when created with PMU=standard, and
 // kernel.perf_event_paranoid at 2 or below, at 1 or below for the kernel
 // share. The NAPI threads are not counted.
+//
+// On Linux a counter on a thread is saved and restored at every sleep and
+// wake of that thread, at the thread's cost. A server that sleeps often
+// then serves fewer requests than it does uncounted. `--server-cpus=0-5`
+// counts CPUs 0 to 5 as a whole in place of the server's threads, which
+// costs the server nothing. The server has to be pinned to those CPUs with
+// nothing else on them, and kernel.perf_event_paranoid has to be 0 or
+// below. Without that permission the runs go uncounted.
 
 import 'dart:convert';
 import 'dart:io';
@@ -267,6 +275,16 @@ enum LoadOption<V> implements OptionDefinition<V> {
     ),
   ),
 
+  serverCpus(
+    StringOption(
+      argName: 'server-cpus',
+      helpText:
+          'The CPUs the servers are pinned to, as taskset -c names them. '
+          'The hardware counters then count those CPUs as a whole and not '
+          'the threads of the server.',
+    ),
+  ),
+
   out(
     StringOption(
       argName: 'out',
@@ -327,6 +345,10 @@ Future<void> main(List<String> args) async {
   final loadThreads = config.value(LoadOption.loadThreads);
   final tls = config.value(LoadOption.tls);
   final napiDevice = config.optionalValue(LoadOption.napiDevice);
+  final serverCpus = switch (config.optionalValue(LoadOption.serverCpus)) {
+    final list? => parseCpuList(list),
+    null => null,
+  };
   final out = config.optionalValue(LoadOption.out);
   // zrk inherits the limit, and a workload can ask for thousands of
   // connections.
@@ -357,7 +379,11 @@ Future<void> main(List<String> args) async {
         '${tls ? 'https' : 'http'}://${benchAddress.address}:${server!.port}';
     stderr.writeln('$target at $base');
     final meter = await _meter(base);
-    final counters = meter == null ? null : CounterMeter.open(meter.pids);
+    final counters = serverCpus != null
+        ? CounterMeter.openCpus(serverCpus)
+        : meter == null
+        ? null
+        : CounterMeter.open(meter.pids);
     final napi = napiDevice == null ? null : _napiMeter(napiDevice);
     try {
       // One warm-up so JIT and caches are settled before the first number.
@@ -583,6 +609,9 @@ String _markdown(
   final counted = results.any((m) => m.counters != null);
   final kernel = results.any((m) => m.counters?.kernelInstructions != null);
   final own = results.any((m) => m.connections != connections);
+  final spender = results.any((m) => m.counters?.scope == 'cpus')
+      ? "the server's CPUs"
+      : 'the server process';
   final buffer = StringBuffer()
     ..writeln(
       '$connections connections from zrk on $loadThreads threads, '
@@ -591,7 +620,7 @@ String _markdown(
       'latency in ms, cores the CPU time the server process used over the '
       'run divided by its wall time'
       '${napi ? ', napi cores the same for the NAPI threads of its network device' : ''}'
-      '${counted ? ', k instr and k cycles the thousands of instructions and CPU cycles the server process spent per request' : ''}'
+      '${counted ? ', k instr and k cycles the thousands of instructions and CPU cycles $spender spent per request' : ''}'
       '${kernel ? ', kernel the share of those instructions spent in kernel mode' : ''}.',
     )
     ..writeln()

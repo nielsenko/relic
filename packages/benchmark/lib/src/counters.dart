@@ -20,12 +20,17 @@ final class CounterUse {
   /// `user+kernel`, or `user` where the process may not count kernel mode.
   final String modes;
 
+  /// What was counted: `threads`, the threads of the server process, or
+  /// `cpus`, the CPUs the server is pinned to with all that ran there.
+  final String scope;
+
   CounterUse({
     required this.instructions,
     required this.cycles,
     required this.kernelInstructions,
     required this.kernelCycles,
     required this.modes,
+    required this.scope,
   });
 
   Map<String, Object> toJson() => {
@@ -34,20 +39,49 @@ final class CounterUse {
     'kernelInstructionsPerRequest': ?kernelInstructions,
     'kernelCyclesPerRequest': ?kernelCycles,
     'counterModes': modes,
+    'counterScope': scope,
   };
 }
 
-/// The hardware counters of a set of processes over a run: instructions
-/// retired and CPU cycles on every thread, through bench_press's
-/// [PerfCounters].
+/// The CPUs of [list], which names them as `taskset -c` does: numbers and
+/// ranges with a dash, separated by commas.
+List<int> parseCpuList(String list) {
+  final cpus = <int>{};
+  for (final part in list.split(',')) {
+    final ends = part.split('-');
+    final first = int.tryParse(ends.first);
+    final last = int.tryParse(ends.last);
+    if (ends.length > 2 || first == null || last == null || last < first) {
+      throw FormatException('Not a list of CPUs: $list');
+    }
+    for (var cpu = first; cpu <= last; cpu++) {
+      cpus.add(cpu);
+    }
+  }
+  return cpus.toList();
+}
+
+/// The hardware counters of a server over a run: instructions retired and
+/// CPU cycles, through bench_press's [PerfCounters].
 ///
-/// macOS counts user and kernel mode together. Linux counts them apart,
-/// kernel mode only with `kernel.perf_event_paranoid` at 1 or below.
+/// [open] counts every thread of a set of processes. macOS counts user and
+/// kernel mode together. Linux counts them apart, kernel mode only with
+/// `kernel.perf_event_paranoid` at 1 or below. On Linux the kernel saves and
+/// restores the counters of a thread at each of its sleeps and wakes, and
+/// charges the thread for it. A server that sleeps often serves fewer
+/// requests while it is counted, a fifth fewer for relic_native with four
+/// isolates on an Arm guest.
+///
+/// [openCpus] counts a set of CPUs with all that runs there, which costs the
+/// server nothing. The counts are the server's when it is pinned to those
+/// CPUs and nothing else is. It is Linux only and takes
+/// `kernel.perf_event_paranoid` at 0 or below.
 final class CounterMeter {
   final PerfCounters _counters;
+  final String _scope;
   CounterReading? _start;
 
-  CounterMeter._(this._counters);
+  CounterMeter._(this._counters, this._scope);
 
   /// A meter on [pids], or null where the machine gives no counters, after
   /// writing the reason to stderr.
@@ -58,13 +92,25 @@ final class CounterMeter {
       onUnavailable: (reason) =>
           stderr.writeln('  no hardware counters: $reason'),
     );
-    return counters == null ? null : CounterMeter._(counters);
+    return counters == null ? null : CounterMeter._(counters, 'threads');
+  }
+
+  /// A meter on [cpus] as a whole, or null where the machine gives no such
+  /// counters, after writing the reason to stderr.
+  static CounterMeter? openCpus(List<int> cpus) {
+    final counters = PerfCounters.openCpus(
+      cpus,
+      kernel: true,
+      onUnavailable: (reason) =>
+          stderr.writeln('  no hardware counters of CPUs $cpus: $reason'),
+    );
+    return counters == null ? null : CounterMeter._(counters, 'cpus');
   }
 
   void begin() => _start = _counters.read();
 
-  /// What the processes spent per request since [begin], or null when
-  /// [requests] is zero.
+  /// What the counted threads or CPUs spent per request since [begin], or
+  /// null when [requests] is zero.
   CounterUse? end(int requests) {
     final start = _start;
     if (start == null || requests <= 0) return null;
@@ -84,6 +130,7 @@ final class CounterMeter {
           : kernelInstructions / requests,
       kernelCycles: kernelCycles == null ? null : kernelCycles / requests,
       modes: kernelInstructions == null ? _counters.modes : 'user+kernel',
+      scope: _scope,
     );
   }
 
