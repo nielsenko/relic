@@ -66,6 +66,7 @@ final class Workload {
 }
 
 const _jsonBody = ['Content-Type: application/json'];
+const _binaryBody = ['Content-Type: application/octet-stream'];
 
 final _workloads = [
   const Workload('plaintext', '/plaintext'),
@@ -75,6 +76,7 @@ final _workloads = [
   const Workload('browser-json', '/browser-json', browserWithValidator),
   const Workload('browser-utf8', '/browser-utf8', browserWithValidator),
   Workload('read-string', '/read-string', _jsonBody, readDocument),
+  Workload('upload', '/upload', _binaryBody, uploadBody),
   const Workload('alloc', '/alloc'),
   const Workload('mixed', '/mixed'),
   const Workload('async', '/async'),

@@ -31,6 +31,14 @@ RelicApp loadApp() {
       final doc = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
       return _count((doc['items'] as List<dynamic>).length);
     })
+    // The body chunk by chunk, as the server hands it over.
+    ..post('/upload', (req) async {
+      var bytes = 0;
+      await for (final chunk in req.read()) {
+        bytes += chunk.length;
+      }
+      return _count(bytes);
+    })
     ..get('/alloc', (req) {
       // Garbage per request: a few thousand short-lived objects and a
       // 64 KiB string built from them.
@@ -155,6 +163,10 @@ final String readDocument = jsonEncode({
   'items': _itemMaps(),
 });
 
-/// The answer of a read route: the item count, so the response costs the
-/// same on each and the body read is what differs.
-Response _count(int items) => Response.ok(body: Body.fromString('$items'));
+/// The body the upload route is posted: 100 KiB, more than a server takes
+/// in one read.
+final String uploadBody = 'x' * (100 * 1024);
+
+/// The answer of a read route: a count of a few digits, so the response
+/// costs the same on each and the body read is what differs.
+Response _count(int count) => Response.ok(body: Body.fromString('$count'));

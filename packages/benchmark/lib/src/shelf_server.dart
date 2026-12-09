@@ -148,6 +148,13 @@ Handler shelfLoad() {
               jsonDecode(await req.readAsString()) as Map<String, dynamic>;
           return Response.ok('${(doc['items'] as List<dynamic>).length}');
         })
+        ..post('/upload', (Request req) async {
+          var bytes = 0;
+          await for (final chunk in req.read()) {
+            bytes += chunk.length;
+          }
+          return Response.ok('$bytes');
+        })
         ..get('/alloc', (Request req) {
           // Garbage per request: a few thousand short-lived objects and a
           // 64 KiB string built from them.
