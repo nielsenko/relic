@@ -143,6 +143,11 @@ Handler shelfLoad() {
             },
           );
         })
+        ..post('/read-string', (Request req) async {
+          final doc =
+              jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+          return Response.ok('${(doc['items'] as List<dynamic>).length}');
+        })
         ..get('/alloc', (Request req) {
           // Garbage per request: a few thousand short-lived objects and a
           // 64 KiB string built from them.
