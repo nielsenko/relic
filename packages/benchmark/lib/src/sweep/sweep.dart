@@ -237,6 +237,10 @@ final class Sweep {
   Future<int> run() async {
     settings.out.createSync(recursive: true);
     _progress = File(p.join(_out, 'progress.log'));
+    // Every process the sweep starts inherits the limit. A WebSocket
+    // server holds up to wsIdle sockets, and a workload of the async pass
+    // keeps thousands of connections open.
+    raiseOpenFileLimit(65536);
     net = await Net.create(settings.net, queues: settings.vethQueues);
     final signals = [
       for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm])
@@ -820,8 +824,6 @@ final class Sweep {
       '${settings.loadThreads} client threads\n',
       mode: FileMode.append,
     );
-    // The servers hold up to wsIdle sockets each.
-    raiseOpenFileLimit(65536);
     for (final tls in const [false, true]) {
       for (final ways in const [1, 2, 4, 8]) {
         final suffix = '${ways == 1 ? '' : ways}-ws${tls ? '-tls' : ''}';
