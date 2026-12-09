@@ -11,6 +11,10 @@
 // closed-loop runs. Every run goes into the JSON as `saturationRuns`, so
 // the spread behind the rate can be read later.
 //
+// A workload named `timer@4096` runs on 4096 connections in place of
+// `--connections`. A route that waits needs that many requests in flight
+// before the server is what limits the rate.
+//
 // A `shelf` target is a shelf server on dart:io with the same routes.
 // `native-handler` or `io4-handler` mounts the plaintext, headers and
 // browser routes as one plain handler, with no router in the path.
@@ -52,6 +56,7 @@ import 'package:benchmark/src/load_app.dart';
 import 'package:benchmark/src/options.dart';
 import 'package:benchmark/src/serve.dart';
 import 'package:benchmark/src/shelf_server.dart';
+import 'package:benchmark/src/sweep/processes.dart';
 import 'package:benchmark/src/zrk.dart';
 import 'package:config/config.dart';
 
@@ -87,6 +92,9 @@ final _workloads = [
 final class Measurement {
   final String target;
   final String workload;
+
+  /// The connections zrk kept open.
+  final int connections;
   final double load;
   final int offeredRps;
 
@@ -126,6 +134,7 @@ final class Measurement {
   Measurement({
     required this.target,
     required this.workload,
+    required this.connections,
     required this.load,
     required this.offeredRps,
     required this.zrk,
@@ -140,6 +149,7 @@ final class Measurement {
   Map<String, Object> toJson() => {
     'target': target,
     'workload': workload,
+    'connections': connections,
     'load': load,
     'offeredRps': offeredRps,
     'rps': rps,
@@ -182,7 +192,9 @@ enum LoadOption<V> implements OptionDefinition<V> {
   workloads(
     MultiStringOption(
       argName: 'workloads',
-      helpText: 'The workloads to run, in order',
+      helpText:
+          'The workloads to run, in order. name@N runs one on N '
+          'connections',
       defaultsTo: ['plaintext', 'json', 'headers', 'browser', 'alloc', 'mixed'],
       customValidator: _knownWorkloads,
     ),
@@ -270,12 +282,30 @@ enum LoadOption<V> implements OptionDefinition<V> {
   final ConfigOptionBase<V> option;
 }
 
-void _knownWorkloads(List<String> names) {
-  for (final name in names) {
-    if (!_workloads.any((w) => w.name == name)) {
-      throw FormatException('Unknown workload: $name');
+void _knownWorkloads(List<String> specs) {
+  for (final spec in specs) {
+    final match = _workloadSpec.firstMatch(spec);
+    if (match == null || !_workloads.any((w) => w.name == match[1])) {
+      throw FormatException('Unknown workload: $spec');
     }
   }
+}
+
+/// A workload name, and after an `@` the connections it runs on.
+final _workloadSpec = RegExp(r'^([^@]+)(?:@([1-9]\d*))?$');
+
+/// A workload as `--workloads` names it, with the connections it runs on.
+typedef _Planned = ({String name, Workload workload, int connections});
+
+/// The workload [spec] names, on the count after its `@` or else on
+/// [connections].
+_Planned _plan(String spec, int connections) {
+  final match = _workloadSpec.firstMatch(spec)!;
+  return (
+    name: spec,
+    workload: _workloads.firstWhere((w) => w.name == match[1]),
+    connections: int.tryParse(match[2] ?? '') ?? connections,
+  );
 }
 
 final class _DoubleParser extends ValueParser<double> {
@@ -298,6 +328,9 @@ Future<void> main(List<String> args) async {
   final tls = config.value(LoadOption.tls);
   final napiDevice = config.optionalValue(LoadOption.napiDevice);
   final out = config.optionalValue(LoadOption.out);
+  // zrk inherits the limit, and a workload can ask for thousands of
+  // connections.
+  raiseOpenFileLimit(65536);
   // Every local target is read before the first run, so a bad one fails
   // fast.
   final local = <String, ({String kind, int isolates, bool router})>{};
@@ -307,9 +340,9 @@ Future<void> main(List<String> args) async {
     local[target] = _parseTarget(kind);
   }
 
-  final workloads = [
-    for (final name in config.value(LoadOption.workloads))
-      _workloads.firstWhere((w) => w.name == name),
+  final planned = [
+    for (final spec in config.value(LoadOption.workloads))
+      _plan(spec, connections),
   ];
   final results = <Measurement>[];
   // Every zrk report and its rows of a second, beside the table.
@@ -328,8 +361,15 @@ Future<void> main(List<String> args) async {
     final napi = napiDevice == null ? null : _napiMeter(napiDevice);
     try {
       // One warm-up so JIT and caches are settled before the first number.
-      await _zrk(base, workloads.first, connections, 2, null, loadThreads);
-      for (final workload in workloads) {
+      await _zrk(
+        base,
+        planned.first.workload,
+        planned.first.connections,
+        2,
+        null,
+        loadThreads,
+      );
+      for (final (:name, :workload, connections: open) in planned) {
         final closedLoop = <int>[];
         final closedLoopInstructions = <double>[];
         for (var run = 0; run < saturationRuns; run++) {
@@ -337,13 +377,11 @@ Future<void> main(List<String> args) async {
           final saturation = await _zrk(
             base,
             workload,
-            connections,
+            open,
             seconds,
             null,
             loadThreads,
-            keep: raw == null
-                ? null
-                : '$raw/$target-${workload.name}-closed-${run + 1}',
+            keep: raw == null ? null : '$raw/$target-$name-closed-${run + 1}',
           );
           final use = counters?.end(saturation.responses);
           closedLoop.add(saturation.rps.round());
@@ -355,7 +393,7 @@ Future<void> main(List<String> args) async {
             ? null
             : spread(closedLoopInstructions);
         stderr.writeln(
-          '  ${workload.name}: saturates at $sat rps '
+          '  $name: saturates at $sat rps '
           '(cv ${_percent(rates.cv)}), runs ${closedLoop.join(' ')}'
           '${instructions == null ? '' : ', ${_thousands(instructions.mean)} k instructions per request (cv ${_percent(instructions.cv)})'}',
         );
@@ -367,13 +405,13 @@ Future<void> main(List<String> args) async {
           final run = await _zrk(
             base,
             workload,
-            connections,
+            open,
             seconds,
             offered,
             loadThreads,
             keep: raw == null
                 ? null
-                : '$raw/$target-${workload.name}-${(load * 100).round()}',
+                : '$raw/$target-$name-${(load * 100).round()}',
           );
           final use = counters?.end(run.responses);
           final cores = await meter?.end();
@@ -381,7 +419,8 @@ Future<void> main(List<String> args) async {
           results.add(
             Measurement(
               target: target,
-              workload: workload.name,
+              workload: name,
+              connections: open,
               load: load,
               offeredRps: offered,
               zrk: run,
@@ -543,9 +582,11 @@ String _markdown(
   final napi = results.any((m) => m.napiCores != null);
   final counted = results.any((m) => m.counters != null);
   final kernel = results.any((m) => m.counters?.kernelInstructions != null);
+  final own = results.any((m) => m.connections != connections);
   final buffer = StringBuffer()
     ..writeln(
       '$connections connections from zrk on $loadThreads threads, '
+      '${own ? 'N for a workload@N, ' : ''}'
       '${seconds}s per run, saturation the mean of $saturationRuns closed-loop runs, '
       'latency in ms, cores the CPU time the server process used over the '
       'run divided by its wall time'
