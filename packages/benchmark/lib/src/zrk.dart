@@ -75,8 +75,9 @@ List<String> zrkCommand() {
 ///
 /// A null [rate] is a closed loop at [connections] in flight, otherwise an
 /// open loop at that many requests per second. Each of [headers] is a
-/// `Name: value` line. An https [url] goes unverified, since the servers
-/// here present test certificates.
+/// `Name: value` line. [body] is zrk's `-b` value of a POST: the body, or
+/// `@` and the file that holds it. An https [url] goes unverified, since
+/// the servers here present test certificates.
 List<String> zrkArguments(
   String url, {
   required int connections,
@@ -110,7 +111,8 @@ List<String> zrkArguments(
 /// Needs `zrk` on the PATH, or `BENCH_ZRK`.
 ///
 /// Given [keep], the run's report is kept at `<keep>.json` and its rows
-/// of a second at `<keep>.ndjson`.
+/// of a second at `<keep>.ndjson`. zrk reads [body] from a file, so it
+/// can be longer than one argument may be.
 ///
 /// In open loop zrk measures each request's latency from when it was due,
 /// so a server that falls behind the offered rate shows it in the tail as
@@ -130,6 +132,11 @@ Future<ZrkResult> runZrk(
   try {
     final report = '${dir.path}/report.json';
     final timeseries = '${dir.path}/timeseries.ndjson';
+    String? posted;
+    if (body != null) {
+      final file = File('${dir.path}/body')..writeAsStringSync(body);
+      posted = '@${file.path}';
+    }
     final result = await Process.run(zrk.first, [
       ...zrk.sublist(1),
       ...zrkArguments(
@@ -140,7 +147,7 @@ Future<ZrkResult> runZrk(
         timeseries: keep == null ? null : timeseries,
         rate: rate,
         headers: headers,
-        body: body,
+        body: posted,
         threads: threads,
       ),
     ]);
