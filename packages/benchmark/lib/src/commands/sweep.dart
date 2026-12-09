@@ -62,7 +62,7 @@ enum SweepOption<V> implements OptionDefinition<V> {
       envName: 'ASYNC_LOAD',
       helpText:
           'The http_load arguments of the async pass. As LOAD, on the '
-          'plaintext, async, timer and db workloads',
+          'plaintext, async, timer@4096 and db workloads',
     ),
   ),
   pgCtl(
@@ -274,8 +274,8 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
           load(
             SweepOption.asyncLoad,
             pgCtl.isEmpty
-                ? 'plaintext,async,timer'
-                : 'plaintext,async,timer,db',
+                ? 'plaintext,async,timer@4096'
+                : 'plaintext,async,timer@4096,db',
           ),
         ),
         pgCtl: pgCtl,
