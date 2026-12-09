@@ -85,8 +85,9 @@ enum GcpCreateOption<V> implements OptionDefinition<V> {
       argName: 'spot',
       envName: 'SPOT',
       helpText:
-          '1 asks for spot pricing. A preemption then loses the whole run, '
-          'since the results are uploaded at its end',
+          '1 asks for spot pricing. A preemption stops the instance, with '
+          'the targets that finished in the bucket. Started again, it goes '
+          'on with the rest',
       defaultsTo: 0,
       min: 0,
       max: 1,
@@ -209,6 +210,7 @@ final class _CreateCommand
     final metal = type.endsWith('-metal');
     final arm = type.startsWith('c4a-');
     final pmu = value(GcpCreateOption.pmu);
+    final spot = value(GcpCreateOption.spot) == 1 && !metal;
     if (pmu != 'none' && !metal && !_pmuSeries.any(type.startsWith)) {
       stderr.writeln(
         '$type has no PMU, so the sweep would read no counters. Pick a '
@@ -267,8 +269,7 @@ final class _CreateCommand
         '--instance-termination-action=STOP',
         '--max-run-duration=${value(GcpCreateOption.maxRun)}',
       ],
-      if (value(GcpCreateOption.spot) == 1 && !metal)
-        '--provisioning-model=SPOT',
+      if (spot) '--provisioning-model=SPOT',
       if (pmu != 'none' && !metal) '--performance-monitoring-unit=$pmu',
     ], dryRun: dryRun);
     if (dryRun || exitCode != 0) return;
@@ -278,6 +279,12 @@ final class _CreateCommand
         '$name --zone=$zone --project=$project',
       )
       ..writeln('delete it when it has stopped: bench gcp delete $name $zone');
+    if (!spot) return;
+    stdout.writeln(
+      'a preemption stops it too, and its run in the bucket then has no '
+      'complete.txt. Go on with: gcloud compute instances start $name '
+      '--zone=$zone --project=$project',
+    );
   }
 }
 
