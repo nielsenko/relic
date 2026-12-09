@@ -126,6 +126,19 @@ enum SweepOption<V> implements OptionDefinition<V> {
       defaultsTo: '',
     ),
   ),
+  resume(
+    IntOption(
+      argName: 'resume',
+      envName: 'RESUME',
+      helpText:
+          '1 goes on with a sweep that was cut short in the output '
+          'directory. It skips the runs that progress.log there records '
+          'with exit 0',
+      defaultsTo: 0,
+      min: 0,
+      max: 1,
+    ),
+  ),
   sample(
     IntOption(
       argName: 'sample',
@@ -284,6 +297,7 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
         quiet: context.config.value(SweepOption.waitForQuiet) == 1,
         pause: context.config.value(SweepOption.pause),
         only: _words(context.config.value(SweepOption.only)).toSet(),
+        resume: context.config.value(SweepOption.resume) == 1,
         sample: context.config.value(SweepOption.sample) == 1,
         net: context.config.value(SweepOption.net),
         vethQueues: context.config.optionalValue(SweepOption.vethQueues),

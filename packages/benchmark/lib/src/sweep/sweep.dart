@@ -43,6 +43,10 @@ final class SweepSettings {
   /// The targets to run, all when empty.
   final Set<String> only;
 
+  /// Whether to skip the runs that progress.log in [out] records as
+  /// finished, see [finishedRuns].
+  final bool resume;
+
   /// Whether to record the CPU time of every thread through each target's
   /// run, in `<target>.threads.txt`. Linux only.
   final bool sample;
@@ -85,6 +89,7 @@ final class SweepSettings {
     required this.quiet,
     required this.pause,
     required this.only,
+    this.resume = false,
     required this.sample,
     required this.net,
     required this.vethQueues,
@@ -196,6 +201,10 @@ List<String> selfCommand(List<String> arguments) {
 /// Each variant gets a copy of the repository,
 /// `<repository>-variant-<label>`, with its patch applied, and its results
 /// go to `<out>/variant-<label>`.
+///
+/// With [SweepSettings.resume] a sweep that was cut short goes on in the
+/// same output directory: it skips the [finishedRuns] of progress.log
+/// there and runs the others, the one it was cut in included.
 final class Sweep {
   final SweepSettings settings;
 
@@ -210,6 +219,9 @@ final class Sweep {
   late final int _cores;
   late final File _progress;
   Process? _sampler;
+
+  /// The runs this sweep skips, by their names in the progress log.
+  var _finished = const <String>{};
 
   Sweep(this.settings, this.package)
     : certs = p.normalize(
@@ -237,6 +249,8 @@ final class Sweep {
   Future<int> run() async {
     settings.out.createSync(recursive: true);
     _progress = File(p.join(_out, 'progress.log'));
+    final resumes = settings.resume && _progress.existsSync();
+    if (resumes) _finished = finishedRuns(_progress.readAsLinesSync());
     // Every process the sweep starts inherits the limit. A WebSocket
     // server holds up to wsIdle sockets, and a workload of the async pass
     // keeps thousands of connections open.
@@ -272,6 +286,7 @@ final class Sweep {
         'start ${DateTime.now()}\n',
         mode: FileMode.append,
       );
+      if (resumes) _log('resuming after ${_finished.length} finished runs');
       // The rounds go through every target in turn, so a drift of the
       // machine spreads over all targets alike.
       for (_round = 1; _round <= settings.rounds; _round++) {
@@ -740,6 +755,7 @@ final class Sweep {
     Map<String, String> extra = const {},
   }) async {
     final name = target.name;
+    if (_finished.contains('$name$suffix')) return;
     final environment = {...sdk.environment, ...extra};
     File file(String extension) => File(p.join(out.path, '$name.$extension'));
     await _quiet();
@@ -895,6 +911,7 @@ final class Sweep {
     Directory out,
     String suffix,
   ) async {
+    if (_finished.contains('$name$suffix')) return;
     File file(String extension) => File(p.join(out.path, '$name.$extension'));
     final port = int.parse(url.substring(url.lastIndexOf(':') + 1));
     await _quiet();
@@ -984,3 +1001,26 @@ final class Sweep {
     await Future<void>.delayed(Duration(seconds: settings.pause));
   }
 }
+
+/// The runs that [progress], the lines of a sweep's progress log, records
+/// as finished.
+///
+/// A run is finished when its last `<run> exit <code>` line has code 0. Its
+/// name is the one of that line, the target with its variant, round and
+/// pass. A sweep that is stopped can log the run it was in with the exit
+/// code of the load tool that went down with it, so no other code counts.
+Set<String> finishedRuns(Iterable<String> progress) {
+  final codes = <String, int>{};
+  for (final line in progress) {
+    final match = _exitLine.firstMatch(line);
+    if (match != null) codes[match[1]!] = int.parse(match[2]!);
+  }
+  return {
+    for (final MapEntry(key: run, value: code) in codes.entries)
+      if (code == 0) run,
+  };
+}
+
+/// `<run> exit <code>` in the progress log, and what follows it after a
+/// comma.
+final _exitLine = RegExp(r'^(.+) exit (-?\d+)(?:,.*)?$');
