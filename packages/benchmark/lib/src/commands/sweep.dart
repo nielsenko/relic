@@ -139,6 +139,19 @@ enum SweepOption<V> implements OptionDefinition<V> {
       max: 1,
     ),
   ),
+  afterTarget(
+    StringOption(
+      argName: 'after-target',
+      envName: 'AFTER_TARGET',
+      helpText:
+          'A program to run after every target, as <program> <directory> '
+          '<target> <exit code>. The directory holds the files of the run, '
+          '<target>.*, and the sweep waits for the program before the '
+          'pause. With --resume it runs for the runs the sweep skips as '
+          'well, with exit code 0',
+      defaultsTo: '',
+    ),
+  ),
   sample(
     IntOption(
       argName: 'sample',
@@ -298,6 +311,7 @@ final class SweepCommand extends BetterCommand<SweepOption<dynamic>, void> {
         pause: context.config.value(SweepOption.pause),
         only: _words(context.config.value(SweepOption.only)).toSet(),
         resume: context.config.value(SweepOption.resume) == 1,
+        afterTarget: context.config.value(SweepOption.afterTarget),
         sample: context.config.value(SweepOption.sample) == 1,
         net: context.config.value(SweepOption.net),
         vethQueues: context.config.optionalValue(SweepOption.vethQueues),

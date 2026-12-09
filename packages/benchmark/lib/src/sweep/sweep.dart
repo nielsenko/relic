@@ -47,6 +47,15 @@ final class SweepSettings {
   /// finished, see [finishedRuns].
   final bool resume;
 
+  /// A program the sweep runs after every target, or empty for none.
+  ///
+  /// It runs as `<program> <directory> <target> <exit code>`. The directory
+  /// holds the files of the target's run, `<target>.*`, and the exit code
+  /// is the one of its load. The sweep waits for the program before
+  /// [pause]. A sweep that resumes runs it for the runs it skips as well,
+  /// with exit code 0, so the program meets targets it has seen.
+  final String afterTarget;
+
   /// Whether to record the CPU time of every thread through each target's
   /// run, in `<target>.threads.txt`. Linux only.
   final bool sample;
@@ -90,6 +99,7 @@ final class SweepSettings {
     required this.pause,
     required this.only,
     this.resume = false,
+    this.afterTarget = '',
     required this.sample,
     required this.net,
     required this.vethQueues,
@@ -746,6 +756,20 @@ final class Sweep {
     return started;
   }
 
+  /// Runs [SweepSettings.afterTarget] on the run of [name] in [out], which
+  /// ended with [exitCode]. What it prints goes to after-target.log of the
+  /// output.
+  Future<void> _afterTarget(Directory out, String name, int exitCode) async {
+    final program = settings.afterTarget;
+    if (program.isEmpty) return;
+    final code = await runLogged(
+      [program, out.path, name, '$exitCode'],
+      stdoutFile: File(p.join(_out, 'after-target.log')),
+      append: true,
+    );
+    if (code != 0) _log('after-target of $name failed with $code');
+  }
+
   Future<void> _httpRun(
     HttpTarget target,
     Sdk sdk,
@@ -755,7 +779,9 @@ final class Sweep {
     Map<String, String> extra = const {},
   }) async {
     final name = target.name;
-    if (_finished.contains('$name$suffix')) return;
+    if (_finished.contains('$name$suffix')) {
+      return _afterTarget(out, name, 0);
+    }
     final environment = {...sdk.environment, ...extra};
     File file(String extension) => File(p.join(out.path, '$name.$extension'));
     await _quiet();
@@ -800,6 +826,7 @@ final class Sweep {
     }
     _log('$name$suffix exit $exitCode$through');
     await _stop(server, target.port);
+    await _afterTarget(out, name, exitCode);
     await Future<void>.delayed(Duration(seconds: settings.pause));
   }
 
@@ -911,7 +938,9 @@ final class Sweep {
     Directory out,
     String suffix,
   ) async {
-    if (_finished.contains('$name$suffix')) return;
+    if (_finished.contains('$name$suffix')) {
+      return _afterTarget(out, name, 0);
+    }
     File file(String extension) => File(p.join(out.path, '$name.$extension'));
     final port = int.parse(url.substring(url.lastIndexOf(':') + 1));
     await _quiet();
@@ -998,6 +1027,7 @@ final class Sweep {
     await _unsample();
     _log('$name$suffix exit $exitCode');
     await _stop(server, port);
+    await _afterTarget(out, name, exitCode);
     await Future<void>.delayed(Duration(seconds: settings.pause));
   }
 }
