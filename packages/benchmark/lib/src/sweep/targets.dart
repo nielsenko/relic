@@ -257,7 +257,8 @@ const httpTargets = <HttpTarget>[
 ];
 
 /// The targets of the async pass, which loads the routes whose handlers
-/// wait, /async, /timer and /db, and /plaintext on the same server beside
+/// wait, /async, /timer and /db, the routes that read a body,
+/// /read-string and /upload, and /plaintext on the same server beside
 /// them. Only load_serve has them, so only Relic and shelf run there.
 /// Their results go to the async directory of the output.
 final asyncTargets = [
