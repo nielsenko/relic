@@ -217,13 +217,6 @@ Future<void> main(List<String> args) async {
     final (target, url) = _split(spec);
     if (url != null) continue;
     final parsed = _parseTarget(target);
-    if (tls && !supportsTls(parsed.kind)) {
-      usageError(
-        'No TLS on ${parsed.kind}: $spec',
-        LoadOption.values,
-        synopsis: _synopsis,
-      );
-    }
     local[target] = parsed;
   }
 

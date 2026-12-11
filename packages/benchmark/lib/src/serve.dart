@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:relic/relic.dart';
 import 'package:relic_native/relic_native.dart';
 
+import 'bench_address.dart';
 import 'shelf_server.dart';
 
 /// A started server: where it listens and how to stop it.
@@ -36,22 +37,24 @@ var _serveCount = 0;
 /// The certificate chain and key a TLS server here presents, the test
 /// certificates of relic_native. A client skips verification, or trusts
 /// `ca_cert.pem` beside them.
+///
+/// An AOT bundle has no package configuration to find them by, so it
+/// takes the directory from `RELIC_TEST_CERTS`.
 ({String chain, String key}) get testCertificates {
-  final library = Isolate.resolvePackageUriSync(
-    Uri.parse('package:relic_native/relic_native.dart'),
-  )!;
-  final certs = library.resolve('../test/certs/');
+  final fromEnvironment = Platform.environment['RELIC_TEST_CERTS'];
+  final certs = fromEnvironment != null
+      ? Directory(fromEnvironment).uri
+      : Isolate.resolvePackageUriSync(
+          Uri.parse('package:relic_native/relic_native.dart'),
+        )!.resolve('../test/certs/');
   return (
     chain: certs.resolve('localhost_cert.pem').toFilePath(),
     key: certs.resolve('localhost_key.pem').toFilePath(),
   );
 }
 
-/// Whether [kind] can serve over TLS. Shelf cannot.
-bool supportsTls(String kind) => kind != 'shelf';
-
-/// Starts [served] on [kind], `io`, `native` or `shelf`, at [port] on the
-/// IPv4 loopback with [isolates] isolates, over TLS with
+/// Starts [served] on [kind], `io`, `native` or `shelf`, at [port] on
+/// [benchAddress] with [isolates] isolates, over TLS with
 /// [testCertificates] when [tls] is set.
 ///
 /// Port 0 picks a free port.
@@ -62,10 +65,7 @@ Future<Server> startServer(
   int isolates = 1,
   bool tls = false,
 }) async {
-  final address = InternetAddress.loopbackIPv4;
-  if (tls && !supportsTls(kind)) {
-    throw ArgumentError.value(kind, 'kind', 'No TLS on $kind');
-  }
+  final address = benchAddress;
   final certs = tls ? testCertificates : null;
   switch (kind) {
     case 'shelf':
@@ -73,6 +73,7 @@ Future<Server> startServer(
         served.shelf,
         port: port,
         isolates: isolates,
+        tls: certs,
       );
       return (port: server.port, close: () => server.close(force: true));
     case 'io':
