@@ -1,11 +1,20 @@
 //! The http_load.dart routes on bare hyper, as a floor for the Dart
-//! servers. One tokio runtime over every core, HTTP/1.1 keep-alive.
+//! servers. One tokio runtime, HTTP/1.1 keep-alive. A second number after
+//! the port is the worker thread count, one by default so it compares with
+//! one isolate, and one worker runs on the current thread with no pool.
+//! With a certificate chain and a key it serves HTTPS through rustls. It
+//! listens on BENCH_ADDRESS, or on the IPv4 loopback when that is unset.
 //!
 //!   cargo run --release -- 8090
+//!   cargo run --release -- 8090 4
 //!   dart run bin/http_load.dart --targets=hyper=http://127.0.0.1:8090
+//!   cargo run --release -- 8443 4 \
+//!       ../../../relic_native/test/certs/localhost_cert.pem \
+//!       ../../../relic_native/test/certs/localhost_key.pem
 
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use http_body_util::Full;
@@ -15,7 +24,10 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
 
 const ETAG_VALUE: &str = "\"relic-browser-1\"";
 
@@ -121,19 +133,67 @@ async fn handle(req: Request<Incoming>, items: &'static str) -> Result<Response<
     Ok(response)
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let port: u16 = std::env::args().nth(1).map(|p| p.parse()).transpose()?.unwrap_or(8090);
+fn tls_acceptor(cert_path: &str, key_path: &str) -> Result<TlsAcceptor, Box<dyn std::error::Error + Send + Sync>> {
+    let certs = CertificateDer::pem_file_iter(cert_path)?.collect::<Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_file(key_path)?;
+    let config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let args: Vec<String> = std::env::args().collect();
+    let port: u16 = args.get(1).map(|p| p.parse()).transpose()?.unwrap_or(8090);
+    // A second numeric argument is the worker count, else the rest are the
+    // certificate and key.
+    let (workers, rest): (usize, &[String]) = match args.get(2).map(|w| w.parse::<usize>()) {
+        Some(Ok(n)) if n >= 1 => (n, &args[3.min(args.len())..]),
+        _ => (1, &args[2.min(args.len())..]),
+    };
+    let runtime = if workers == 1 {
+        tokio::runtime::Builder::new_current_thread().enable_all().build()?
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()?
+    };
+    runtime.block_on(serve(port, rest))
+}
+
+async fn serve(port: u16, rest: &[String]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let acceptor = match (rest.first(), rest.get(1)) {
+        (Some(cert), Some(key)) => Some(tls_acceptor(cert, key)?),
+        (Some(_), None) => return Err("key path missing".into()),
+        _ => None,
+    };
     let items: &'static str = Box::leak(items().into_boxed_str());
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let ip: IpAddr = match std::env::var("BENCH_ADDRESS") {
+        Ok(text) => text.parse()?,
+        Err(_) => IpAddr::from([127, 0, 0, 1]),
+    };
+    let addr = SocketAddr::from((ip, port));
     let listener = TcpListener::bind(addr).await?;
-    println!("listening on http://{addr}/");
+    println!("listening on {}://{addr}/", if acceptor.is_some() { "https" } else { "http" });
     loop {
         let (stream, _) = listener.accept().await?;
+        // As the other servers do: each response goes out at once.
+        stream.set_nodelay(true)?;
+        let acceptor = acceptor.clone();
         tokio::spawn(async move {
-            let io = TokioIo::new(stream);
             let service = service_fn(move |req| handle(req, items));
-            if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
+            let result = match acceptor {
+                None => http1::Builder::new().serve_connection(TokioIo::new(stream), service).await,
+                Some(acceptor) => match acceptor.accept(stream).await {
+                    Ok(tls) => http1::Builder::new().serve_connection(TokioIo::new(tls), service).await,
+                    Err(err) => {
+                        eprintln!("tls: {err}");
+                        return;
+                    }
+                },
+            };
+            if let Err(err) = result {
                 eprintln!("connection: {err}");
             }
         });
