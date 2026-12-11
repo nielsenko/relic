@@ -8,6 +8,7 @@
 //   dart run bench_press run -t aot benchmark/
 import 'dart:io';
 
+import 'package:benchmark/src/commands/kernel_report.dart';
 import 'package:benchmark/src/commands/merge.dart';
 import 'package:benchmark/src/commands/notes.dart';
 import 'package:benchmark/src/commands/sweep.dart';
@@ -29,11 +30,19 @@ void _setLogLevel({
 
 Future<void> main(List<String> args) async {
   // ignore: inference_failure_on_instance_creation
-  final runner = BetterCommandRunner(
-    'bench',
-    'Relic benchmark tools',
-    setLogLevel: _setLogLevel,
-  )..addCommands([MergeCommand(), notesCommand(_logger), SweepCommand()]);
+  final runner =
+      BetterCommandRunner(
+        'bench',
+        'Relic benchmark tools',
+        setLogLevel: _setLogLevel,
+      )..addCommands([
+        KernelReportCommand(),
+        MergeCommand(),
+        notesCommand(_logger),
+        PerfSymbolsCommand(),
+        SweepCommand(),
+        ThreadsCommand(),
+      ]);
   try {
     await runner.run(args);
   } on UsageException {
