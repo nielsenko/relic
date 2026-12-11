@@ -1,0 +1,4 @@
+.dart_tool/
+/build/
+# The data file of a sweep, which bench site-data writes.
+/web/data.json
