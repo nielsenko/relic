@@ -6,7 +6,11 @@ environment:
   sdk: ^3.13.0
 
 dependencies:
-  benchmark_harness: ^2.3.1
+  # The fork with PerfCounters and the dart build cli AOT path.
+  bench_press:
+    git:
+      url: https://github.com/nielsenko/bench_press
+      ref: 3e634e98ef051757cf077347ce94193b4a5d2b62
   cli_tools: ^0.15.0
   config: ^1.0.0
   ffi: ^2.1.0
