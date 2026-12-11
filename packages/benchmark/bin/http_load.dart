@@ -286,9 +286,8 @@ Future<void> main(List<String> args) async {
   if (out != null) {
     File(out).writeAsStringSync(table);
     File('${out.replaceAll(RegExp(r'\.md$'), '')}.json').writeAsStringSync(
-      const JsonEncoder.withIndent(
-        '  ',
-      ).convert(results.map((m) => m.toJson()).toList()),
+      const JsonEncoder.withIndent('  ')
+          .convert(results.map((m) => m.toJson()).toList()),
     );
   }
 }
