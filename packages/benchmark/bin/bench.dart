@@ -8,6 +8,7 @@
 //   dart run bench_press run -t aot benchmark/
 import 'dart:io';
 
+import 'package:benchmark/src/commands/merge.dart';
 import 'package:benchmark/src/commands/notes.dart';
 import 'package:benchmark/src/commands/sweep.dart';
 import 'package:cli_tools/cli_tools.dart';
@@ -32,7 +33,7 @@ Future<void> main(List<String> args) async {
     'bench',
     'Relic benchmark tools',
     setLogLevel: _setLogLevel,
-  )..addCommands([notesCommand(_logger), SweepCommand()]);
+  )..addCommands([MergeCommand(), notesCommand(_logger), SweepCommand()]);
   try {
     await runner.run(args);
   } on UsageException {
